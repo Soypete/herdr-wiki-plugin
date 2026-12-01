@@ -39,10 +39,19 @@ a machine without `gh` means "not checked", not "clean".
 | Check | What it found | What it usually means | Usual action |
 | --- | --- | --- | --- |
 | `merged_pr` | The page says a PR is open, pending, blocked, stacked or waiting, but `gh` reports that PR MERGED or CLOSED. | The worker never closed out. | Claims, blockers and progress handoffs: supersede them with the final MERGED/CLOSED handoff. If there is none yet, write it first. |
-| `dead_branch` | A branch named on the page is gone from the repo (remote, local and worktrees). Pages that say "not pushed", "no remote" and similar are skipped. | Usually the branch was deleted after a merge. Sometimes the branch was never pushed. | Weak on its own. On a handoff, leave it (see below). On a claim or blocker, check the PR, then supersede or withdraw. |
-| `dead_citation` | A cited `path:line` no longer resolves, the line range has moved out of the named symbol, or the page names a repo that is not checked out locally. | The code moved on. The page described the code at one point in time. | Leave handoffs alone. For a claim or decision whose argument depends on the citation, re-check the code and supersede it with a current page. |
+| `dead_branch` | A branch named on the page is gone from every repo the page is about (local refs, worktrees, then `git ls-remote origin`). Pages that say "not pushed", "no remote" and similar are skipped. | Usually the branch was deleted after a merge. Sometimes the branch was never pushed. | Weak on its own. On a handoff, leave it (see below). On a claim or blocker, check the PR, then supersede or withdraw. |
+| `dead_citation` | A cited `path:line` is missing from every repo the page is about, or the line range has moved out of the named symbol. Bare basenames (`router.go:12`) are skipped. | The code moved on. The page described the code at one point in time. | Leave handoffs alone. For a claim or decision whose argument depends on the citation, re-check the code and supersede it with a current page. |
 | `unresolved_claim` | A claim older than `--stale-days` with no later release, handoff or ack on the same subject. | The worker may have finished without closing out, or the subject matching missed the closer. | Weak signal. Spot-check a few; do not bulk-act on it. |
 | `resolved_blocker` | A blocker whose subject shows up in a later decision, or whose "Blocks PR N" PR is now merged or closed. | The blocker was resolved and nobody said so. | Supersede it `--by` the decision or the final handoff that resolved it. |
+| `unresolved_citation`, `unresolved_branch` | A repo the page is about is not checked out locally, so the citation or branch could not be checked. | Not a staleness signal. | Check out the repo under a repo dir (or pass `--repo-dir`) and rerun. |
+
+Citations and branches are checked in the repo(s) each page is about: an
+`owner/repo` mention or `links: about: [[HaikeiLabs/x]]`, a `repo#N` mention, a
+repo name in a path prefix or in prose (`kei-console`), and only then the older
+word rules (a bare "kei"). Every git checkout directly under a repo dir
+(`--repo-dir`, `WIKI_AUDIT_REPO_DIRS`, `~/code`, `~/code/haikei`) is
+discovered. A finding that relied on those word rules, or on an unreachable
+remote, is one confidence level lower.
 
 The audit can also report `contradicted` pages (two pages on one subject with
 different conclusions). Those are always `NEEDS JUDGMENT`: read both pages and

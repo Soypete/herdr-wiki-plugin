@@ -9,9 +9,13 @@ contradiction, handoff, ack, contract_change, release, entity, source). It does
 not touch imported/, docs/, notes/, or tests/.
 
 Checks, strongest signal first:
-  1. dead_citation   - a cited path:line no longer resolves, or the cited range
-                       no longer falls within the span of the symbol the page names
-  2. dead_branch     - a named git branch is gone from the repo (remote + local + worktrees)
+  1. dead_citation   - a cited path:line is missing from every repo the page is
+                       about, or the cited range no longer falls within the span
+                       of the symbol the page names ("unresolved_citation" when a
+                       repo the page is about is not checked out locally)
+  2. dead_branch     - a named git branch is gone from every repo the page is about
+                       (local + worktrees + `git ls-remote`; "unresolved_branch"
+                       when such a repo is not checked out locally)
   3. merged_pr       - a page asserts a PR is open/pending, but gh reports it merged/closed
   4. unresolved_claim- a claim older than --stale-days with no later release/handoff on its subject
   5. resolved_blocker- a blocker whose subject appears in a later decision, or whose
@@ -63,11 +67,41 @@ TOKEN_TO_GH = {
 # Renames (e.g. pedro-tag -> Kei-Chat-Harness) should keep working: a repo
 # found under an alias directory is registered under its canonical token.
 REPO_DIR_ALIASES = {
-    "kei": ("Kei", "kei-policy-catalog"),
+    "kei": ("Kei",),
     "kei-agents": ("Kei-Agents",),
     "pedro-tag": ("Kei-Chat-Harness",),
     "pedro-agentware": ("Agentware", "agentware"),
 }
+
+# Other repos pages are often about. A page naming one of these is checked in
+# that repo, and reported "unresolved" when it is not checked out locally.
+KNOWN_REPOS = (
+    "kei-console",
+    "kei-cli",
+    "kei-policy-catalog",
+    "kei-connector-runtime",
+    "docs",
+    "analytics",
+    "skills",
+    "playground",
+    "tutorials",
+)
+
+# GitHub owners whose `owner/repo` mentions name a repo a page is about.
+_REPO_OWNERS = ("HaikeiLabs", "Soypete")
+
+_ALIAS_TO_TOKEN = {
+    alias.lower(): token
+    for token, aliases in REPO_DIR_ALIASES.items()
+    for alias in aliases
+}
+
+
+def _canon_repo(name: str) -> str:
+    """Canonical repo token for a repo or directory name (case-insensitive)."""
+    low = name.lower()
+    return _ALIAS_TO_TOKEN.get(low, low)
+
 
 _DEFAULT_REPO_ROOTS = (
     Path.home() / "code",
@@ -186,7 +220,63 @@ def discover_repos(extra_dirs=None) -> dict:
                     break
             if name in result:
                 break
+    # every other checkout directly under a root, keyed by its directory name
+    # and by its remotes' repo names (HaikeiLabs/skills checked out as
+    # haikei-skills), so pages about any repo resolve there. When one repo has
+    # several checkouts, the most recently committed one wins.
+    found = {}
+    for root in roots:
+        try:
+            children = sorted(root.iterdir())
+        except OSError:
+            continue
+        for cand in children:
+            if not (cand.is_dir() and _is_git_repo(cand)):
+                continue
+            names = {_canon_repo(cand.name)} | {
+                _canon_repo(n) for n in _remote_repo_names(cand)
+            }
+            for tok in names:
+                if cand not in found.setdefault(tok, []):
+                    found[tok].append(cand)
+    for tok, paths in found.items():
+        if tok not in result:
+            result[tok] = max(paths, key=_last_commit_time)
     return {k: v for k, v in result.items() if v.exists()}
+
+
+def _git_out(root: Path, *args) -> str:
+    try:
+        out = subprocess.run(
+            ["git", "-C", str(root), *args],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    return out.stdout if out.returncode == 0 else ""
+
+
+def _remote_repo_names(root: Path):
+    """Repo names from the checkout's remote URLs (…/HaikeiLabs/skills.git)."""
+    names = set()
+    for line in _git_out(root, "remote", "-v").splitlines():
+        parts = line.split()
+        if len(parts) >= 2:
+            name = re.split(r"[/:]", parts[1].rstrip("/"))[-1]
+            name = name.removesuffix(".git")
+            if name:
+                names.add(name)
+    return names
+
+
+def _last_commit_time(root: Path) -> int:
+    try:
+        return int(_git_out(root, "log", "-1", "--format=%ct").strip() or 0)
+    except ValueError:
+        return 0
 
 
 # ---------------------------------------------------------------------------
@@ -421,113 +511,159 @@ def _repo_name_tokens(text: str):
     return tokens
 
 
-def _resolve_file(repos: dict, cite_path: str, page_text: str):
-    """Resolve a cited path to (repo_name, file_path) or None.
+_OWNER_REPO_RE = re.compile(
+    r"(?<![\w/.-])(?:" + "|".join(_REPO_OWNERS) + r")/([A-Za-z0-9_.-]+)",
+    re.IGNORECASE,
+)
+_SHORT_REPO_PR_RE = re.compile(r"(?<![\w/.-])([A-Za-z][A-Za-z0-9_.-]*)#\d+")
 
-    Returns a path even when the file is missing, so the caller can flag a
-    deleted file. Returns None only when the repo cannot be determined uniquely
-    (spec: skip if you cannot).
+
+def _known_names(repos: dict):
+    return set(REPO_NAMES) | set(KNOWN_REPOS) | set(repos)
+
+
+def _page_repos(text: str, repos: dict):
+    """Repo tokens the page is about, and where they came from: "explicit",
+    "token" or "default".
+
+    Explicit sources, strongest first: `owner/repo` mentions (including
+    `links: about: [[HaikeiLabs/x]]`), `repo#N` mentions, and hyphenated
+    repo names in prose (kei-console, kei-agents). When there are none, the
+    older token rules (a bare "kei", "agentware") apply, then the tracked
+    default set; both are fallbacks and lower the confidence of a finding.
+    A path like /Users/me/code/... is not an owner/repo mention.
     """
-    cands = []
-    for name, root in repos.items():
-        if (root / cite_path).is_file():
-            cands.append((name, root / cite_path))
-    if len(cands) == 1:
-        return cands[0]
-    if len(cands) > 1:
-        tok = _repo_name_tokens(page_text)
-        narrowed = [c for c in cands if c[0] in tok]
-        if len(narrowed) == 1:
-            return narrowed[0]
-        return None
-    if "/" not in cite_path:
-        hits = []
-        for name, root in repos.items():
-            for p in root.rglob(cite_path):
-                if any(part in _NOISE_DIRS for part in p.parts):
-                    continue
-                hits.append((name, p))
-        if len(hits) == 1:
-            return hits[0]
-        if len(hits) > 1:
-            tok = _repo_name_tokens(page_text)
-            narrowed = [h for h in hits if h[0] in tok]
-            if len(narrowed) == 1:
-                return narrowed[0]
-            return None  # ambiguous bare filename -> skip
-        # 0 hits: the file is genuinely missing; trust a single named repo
-        tok = _repo_name_tokens(page_text)
-        if len(tok) == 1:
-            name = next(iter(tok))
-            if name not in repos:
-                return None
-            return (name, repos[name] / cite_path)
-        return None
-    # path has a directory but is not found at the repo root: pages often cite
-    # paths relative to a subdirectory (e.g. "migrations/002_...sql" for
-    # "cmd/abac-engine/migrations/002_...sql"). Try a suffix match.
+    known = _known_names(repos)
+    explicit = []
+
+    def add(name):
+        tok = _canon_repo(name.rstrip("."))
+        if tok not in explicit:
+            explicit.append(tok)
+
+    for m in _OWNER_REPO_RE.finditer(text):
+        add(m.group(1))
+    for m in _SHORT_REPO_PR_RE.finditer(text):
+        if _canon_repo(m.group(1)) in known:
+            add(m.group(1))
+    low = text.lower()
+    for name in sorted(known):
+        if "-" in name and re.search(
+            r"(?<![\w/-])" + re.escape(name) + r"(?![\w-])", low
+        ):
+            add(name)
+    tok = sorted(_repo_name_tokens(text))
+    if explicit:
+        # the older word rules still add candidates: a citation is dead only
+        # when it is missing from every repo the page could be about
+        return explicit + [t for t in tok if t not in explicit], "explicit"
+    if tok:
+        return tok, "token"
+    return [n for n in REPO_NAMES if n in repos], "default"
+
+
+def _split_repo_prefix(cite_path: str, repos: dict):
+    """`kei-console/frontend/x.tsx` -> ('kei-console', 'frontend/x.tsx')."""
+    head, _, rest = cite_path.partition("/")
+    if rest and "/" in rest and _canon_repo(head) in _known_names(repos):
+        return _canon_repo(head), rest
+    return None, cite_path
+
+
+_FILE_INDEX = {}
+
+
+def _file_index(root: Path) -> dict:
+    """basename -> paths in the repo, built once per repo, skipping noise
+    directories (node_modules, .git, ...) instead of walking them."""
+    key = str(root)
+    if key not in _FILE_INDEX:
+        index = {}
+        for dirpath, dirnames, filenames in os.walk(root):
+            dirnames[:] = [d for d in dirnames if d not in _NOISE_DIRS]
+            for fn in filenames:
+                index.setdefault(fn, []).append(Path(dirpath) / fn)
+        _FILE_INDEX[key] = index
+    return _FILE_INDEX[key]
+
+
+def _find_in_repo(root: Path, cite_path: str):
+    """The cited file in this repo, at the root or as a path suffix (pages
+    often cite paths relative to a subdirectory), or None."""
+    direct = root / cite_path
+    if direct.is_file():
+        return direct
     suffix = "/" + cite_path
-    hits = []
-    for name, root in repos.items():
-        for p in root.rglob(Path(cite_path).name):
-            if any(part in _NOISE_DIRS for part in p.parts):
-                continue
-            if p.as_posix().endswith(suffix):
-                hits.append((name, p))
-    if len(hits) == 1:
-        return hits[0]
-    if len(hits) > 1:
-        tok = _repo_name_tokens(page_text)
-        narrowed = [h for h in hits if h[0] in tok]
-        if len(narrowed) == 1:
-            return narrowed[0]
-        return None
-    # no suffix match either: trust a single named repo so a deleted file flags
-    tok = _repo_name_tokens(page_text)
-    if len(tok) == 1:
-        name = next(iter(tok))
-        if name not in repos:
-            return None
-        return (name, repos[name] / cite_path)
+    for p in _file_index(root).get(Path(cite_path).name, ()):
+        if p.as_posix().endswith(suffix):
+            return p
     return None
+
+
+def _lower(conf: str, fallback: bool) -> str:
+    if not fallback:
+        return conf
+    return {CONF_LIKELY: CONF_POSSIBLY, CONF_POSSIBLY: CONF_JUDGMENT}.get(conf, conf)
 
 
 def _check_dead_citation(page: Path, text: str, repos: dict):
     findings = []
-    body = text
-    for m in _CITE_RE.finditer(body):
+    rel = _rel(page.parent.parent.parent, page)
+    page_repos, source = _page_repos(text, repos)
+    for m in _CITE_RE.finditer(text):
         cite = m.group(0)
-        if _is_urlish(body, m.start()):
+        if _is_urlish(text, m.start()):
             continue
         cite_path = m.group(1)
+        # a bare basename (router.go) cannot be placed in a repo: skip it
+        if "/" not in cite_path:
+            continue
         lo, hi = _span(m.group(2))
-        resolved = _resolve_file(repos, cite_path, text)
-        if resolved is None:
-            # Check whether resolution failed because the page names a
-            # repo alias that is not available locally.
-            tok = _repo_name_tokens(text)
-            unknown = [t for t in tok if t not in repos]
-            if unknown:
+        # (repo, path) pairs to try: a repo-name path prefix first, then the
+        # full path in each repo the page is about ("skills/x/SKILL.md" may be
+        # a path inside the skills repo, not a prefix)
+        pairs = [(r, cite_path) for r in page_repos]
+        prefix_repo, rest = _split_repo_prefix(cite_path, repos)
+        if prefix_repo:
+            pairs.insert(0, (prefix_repo, rest))
+        is_fallback = source != "explicit" and not prefix_repo
+        cands = list(dict.fromkeys(r for r, _ in pairs))
+        local = [c for c in cands if c in repos]
+        missing = [c for c in cands if c not in repos]
+        found = []
+        for name, path in pairs:
+            if name not in repos:
+                continue
+            f = _find_in_repo(repos[name], path)
+            if f is not None:
+                found.append((name, f))
+        if not found:
+            if missing or not cands:
+                where = ", ".join(missing) or "no repo"
                 findings.append(
                     Finding(
-                        _rel(page.parent.parent.parent, page),
+                        rel,
                         page.parent.name,
-                        "dead_citation",
-                        CONF_LIKELY,
-                        f"{cite_path} references unknown repo '{unknown[0]}'",
+                        "unresolved_citation",
+                        CONF_JUDGMENT,
+                        f"{cite_path} unresolved: {where} not checked out locally",
                     )
                 )
-            continue
-        repo_name, repo_file = resolved
-        if not repo_file.exists():
+                continue
+            conf = _lower(CONF_LIKELY, is_fallback)
+            evidence = f"{cite_path} does not exist in {', '.join(local)}"
+            # the same path in a repo the page does not name: the page may be
+            # about that repo, so this needs a human to look
+            elsewhere = sorted(
+                n
+                for n, r in repos.items()
+                if n not in cands and (r / cite_path).is_file()
+            )
+            if elsewhere:
+                conf = CONF_JUDGMENT
+                evidence += f" (exists in {', '.join(elsewhere)})"
             findings.append(
-                Finding(
-                    _rel(page.parent.parent.parent, page),
-                    page.parent.name,
-                    "dead_citation",
-                    CONF_LIKELY,
-                    f"{cite_path} does not exist in {repo_name}",
-                )
+                Finding(rel, page.parent.name, "dead_citation", conf, evidence)
             )
             continue
         # The symbol-moved check only applies to a real line range. A single
@@ -540,16 +676,18 @@ def _check_dead_citation(page: Path, text: str, repos: dict):
         # A "symbol" that is just the cited file's own name is prose, not code.
         if sym == Path(cite_path).stem:
             continue
-        if not _citation_still_valid(repo_file, sym, lo, hi):
-            findings.append(
-                Finding(
-                    _rel(page.parent.parent.parent, page),
-                    page.parent.name,
-                    "dead_citation",
-                    CONF_LIKELY,
-                    f"{cite} no longer contains '{sym}' (cited {lo}-{hi}, {repo_name})",
-                )
+        if any(_citation_still_valid(f, sym, lo, hi) for _, f in found):
+            continue
+        findings.append(
+            Finding(
+                rel,
+                page.parent.name,
+                "dead_citation",
+                _lower(CONF_LIKELY, is_fallback),
+                f"{cite} no longer contains '{sym}' (cited {lo}-{hi}, "
+                f"{', '.join(n for n, _ in found)})",
             )
+        )
     return findings
 
 
@@ -607,7 +745,17 @@ _BRANCH_GONE_GUARDS = (
 )
 
 
+_BRANCH_SETS = {}
+
+
 def _branch_set(root: Path):
+    key = str(root)
+    if key not in _BRANCH_SETS:
+        _BRANCH_SETS[key] = _read_branch_set(root)
+    return _BRANCH_SETS[key]
+
+
+def _read_branch_set(root: Path):
     names = set()
     try:
         out = subprocess.run(
@@ -665,36 +813,115 @@ _UNTRACKED_REPO = re.compile(
 )
 
 
+_REMOTE_HEADS = {}
+_REMOTES_TIMED_OUT = "\0timed-out"
+
+
+def _remote_heads(root: Path):
+    """Branch names on the repo's origin from one `git ls-remote --heads`,
+    cached per repo; None when the remote cannot be reached (no origin,
+    offline, auth prompt, timeout). Never prompts."""
+    key = str(root)
+    if key in _REMOTE_HEADS:
+        return _REMOTE_HEADS[key]
+    # one timeout (offline, a hung SSH agent) means the others would hang too
+    if _REMOTE_HEADS.get(_REMOTES_TIMED_OUT):
+        return None
+    env = {
+        **os.environ,
+        "GIT_TERMINAL_PROMPT": "0",
+        "GIT_SSH_COMMAND": "ssh -o BatchMode=yes -o ConnectTimeout=5",
+    }
+    heads = None
+    remotes = _git_out(root, "remote").split()
+    remote = "origin" if "origin" in remotes else (remotes[0] if remotes else "")
+    if not remote:
+        _REMOTE_HEADS[key] = None
+        return None
+    try:
+        out = subprocess.run(
+            ["git", "-C", str(root), "ls-remote", "--heads", remote],
+            capture_output=True,
+            text=True,
+            timeout=15,
+            env=env,
+            stdin=subprocess.DEVNULL,
+            check=False,
+        )
+        if out.returncode == 0:
+            heads = {
+                line.split("refs/heads/", 1)[1]
+                for line in out.stdout.splitlines()
+                if "refs/heads/" in line
+            }
+    except subprocess.TimeoutExpired:
+        _REMOTE_HEADS[_REMOTES_TIMED_OUT] = True
+    except OSError:
+        heads = None
+    _REMOTE_HEADS[key] = heads
+    return heads
+
+
+def _remote_has_branch(root: Path, branch: str):
+    """True/False from the repo's remote; None when it cannot be reached."""
+    heads = _remote_heads(root)
+    return None if heads is None else branch in heads
+
+
 def _check_dead_branch(page: Path, text: str, repos: dict):
     findings = []
     low = text.lower()
     if any(g in low for g in _BRANCH_GONE_GUARDS):
         return findings
-    # Only verify a branch when the page names exactly one tracked repo. If it
-    # names several, or a repo we do not track, the branch may live elsewhere.
-    tok = _repo_name_tokens(text)
-    if len(tok) != 1 or _UNTRACKED_REPO.search(text):
+    # A page naming a repo we do not track may mean a branch that lives there.
+    if _UNTRACKED_REPO.search(text):
         return findings
-    name = next(iter(tok))
-    if name not in repos:
-        return findings
-    branch_set = _branch_set(repos[name])
-    seen = set()
+    branches = []
     for m in _BRANCH_RE.finditer(text):
         branch = m.group(1).rstrip(".,;:)")
-        if not _looks_like_branch(branch) or branch in seen:
+        if _looks_like_branch(branch) and branch not in branches:
+            branches.append(branch)
+    if not branches:
+        return findings
+    rel = _rel(page.parent.parent.parent, page)
+    page_repos, source = _page_repos(text, repos)
+    # A page that names no repo at all is not checked (the branch could be
+    # anywhere); a repo named only by the older word rules is a fallback.
+    if source == "default":
+        return findings
+    fallback = source != "explicit"
+    local = [c for c in page_repos if c in repos]
+    missing = [c for c in page_repos if c not in repos]
+    branch_sets = {name: _branch_set(repos[name]) for name in local}
+    for branch in branches:
+        if any(branch in bs for bs in branch_sets.values()):
             continue
-        seen.add(branch)
-        if branch not in branch_set:
+        # A branch is dead only when it is missing in EVERY candidate repo.
+        if missing or not page_repos:
+            where = ", ".join(missing) or "no repo"
             findings.append(
                 Finding(
-                    _rel(page.parent.parent.parent, page),
+                    rel,
                     page.parent.name,
-                    "dead_branch",
-                    CONF_POSSIBLY,
-                    f"branch {branch} not on remote/local in {name}",
+                    "unresolved_branch",
+                    CONF_JUDGMENT,
+                    f"branch {branch} unresolved: {where} not checked out locally",
                 )
             )
+            continue
+        remote = [_remote_has_branch(repos[name], branch) for name in local]
+        if any(r is True for r in remote):
+            continue
+        conf = _lower(CONF_POSSIBLY, fallback or any(r is None for r in remote))
+        findings.append(
+            Finding(
+                rel,
+                page.parent.name,
+                "dead_branch",
+                conf,
+                f"branch {branch} not on remote/local in {', '.join(local)}",
+            )
+        )
     return findings
 
 
@@ -1130,6 +1357,8 @@ def run_audit(
     if now.tzinfo is None:
         now = now.replace(tzinfo=timezone.utc)
 
+    for cache in (_FILE_INDEX, _BRANCH_SETS, _REMOTE_HEADS):
+        cache.clear()
     pages = _coordination_pages(wiki_path)
     findings = []
     for page in pages:

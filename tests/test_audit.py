@@ -274,7 +274,7 @@ def test_run_audit_recent_claims_not_flaggged(tmp_path):
 
 def test_run_audit_unknown_repo_alias_does_not_crash(tmp_path):
     """A page whose text names a repo alias not present in the repos dict
-    should produce a dead_citation finding instead of crashing with KeyError."""
+    reports the citation as unresolved (not dead) instead of crashing."""
     wiki = tmp_path / "wik"
     wiki.mkdir()
     wd = wiki / "wiki"
@@ -288,9 +288,10 @@ def test_run_audit_unknown_repo_alias_does_not_crash(tmp_path):
     report = run_audit(wiki, stale_days=7, repos={})
     assert len(report.findings) >= 1
     assert any(
-        f.check == "dead_citation" and "unknown repo" in f.evidence
+        f.check == "unresolved_citation" and "pedro-tag" in f.evidence
         for f in report.findings
     )
+    assert not any(f.check == "dead_citation" for f in report.findings)
 
 
 def test_run_audit_known_repo_no_false_unknown(tmp_path):
@@ -326,3 +327,210 @@ def test_discover_repos_resolves_renamed_alias_directory(tmp_path):
     repos = audit.discover_repos(extra_dirs=[str(root)])
     assert "pedro-tag" in repos
     assert (repos["pedro-tag"] / "cmd/server/main.go").is_file()
+
+
+# --- per-page repo resolution (citations and branches checked in the page's own repo) ---
+
+
+def _no_default_roots(monkeypatch):
+    """Keep discovery to the temp dirs a test passes, not the real ~/code."""
+    from haikei_wiki import audit
+
+    monkeypatch.setattr(audit, "_DEFAULT_REPO_ROOTS", ())
+    monkeypatch.delenv("WIKI_AUDIT_REPOS", raising=False)
+    monkeypatch.delenv("WIKI_AUDIT_REPO_DIRS", raising=False)
+
+
+def _coord_wiki(tmp_path: Path) -> Path:
+    wiki = tmp_path / "wik"
+    (wiki / "wiki").mkdir(parents=True)
+    return wiki
+
+
+def test_citation_in_page_repo_kei_console_is_not_dead(tmp_path, monkeypatch):
+    """A page about kei-console citing a file that exists only in kei-console
+    must be checked in kei-console, not in kei."""
+    _no_default_roots(monkeypatch)
+    root = tmp_path / "repos"
+    _git_repo(root, "kei", files={"cmd/server/main.go": "package main\n"})
+    _git_repo(
+        root,
+        "kei-console",
+        files={"frontend/src/x.tsx": "\n".join(f"line {i}" for i in range(20))},
+    )
+    wiki = _coord_wiki(tmp_path)
+    _make_page(
+        wiki / "wiki" / "decision" / "console.md",
+        "console",
+        "Kei console fix in HaikeiLabs/kei-console: see frontend/src/x.tsx:10.",
+        category="decision",
+    )
+    report = run_audit(wiki, stale_days=7, extra_repo_dirs=[str(root)])
+    assert [f for f in report.findings if f.check == "dead_citation"] == []
+
+
+def test_basename_only_citation_is_skipped(tmp_path, monkeypatch):
+    _no_default_roots(monkeypatch)
+    root = tmp_path / "repos"
+    _git_repo(root, "kei", files={"cmd/server/main.go": "package main\n"})
+    wiki = _coord_wiki(tmp_path)
+    _make_page(
+        wiki / "wiki" / "decision" / "router.md",
+        "router",
+        "The kei repo routes requests in router.go:12.",
+        category="decision",
+    )
+    report = run_audit(wiki, stale_days=7, extra_repo_dirs=[str(root)])
+    assert [f for f in report.findings if f.check.endswith("_citation")] == []
+
+
+def test_citation_with_no_local_repo_is_unresolved_not_dead(tmp_path, monkeypatch):
+    _no_default_roots(monkeypatch)
+    root = tmp_path / "repos"
+    root.mkdir()
+    wiki = _coord_wiki(tmp_path)
+    _make_page(
+        wiki / "wiki" / "decision" / "analytics.md",
+        "analytics",
+        "In HaikeiLabs/analytics the model lives in src/model.py:5.",
+        category="decision",
+    )
+    report = run_audit(wiki, stale_days=7, extra_repo_dirs=[str(root)])
+    assert [f for f in report.findings if f.check == "dead_citation"] == []
+    unresolved = [f for f in report.findings if f.check == "unresolved_citation"]
+    assert len(unresolved) == 1
+    assert "analytics" in unresolved[0].evidence
+
+
+def test_citation_missing_from_every_page_repo_is_dead(tmp_path, monkeypatch):
+    _no_default_roots(monkeypatch)
+    root = tmp_path / "repos"
+    _git_repo(root, "kei-console", files={"frontend/src/x.tsx": "x\n"})
+    wiki = _coord_wiki(tmp_path)
+    _make_page(
+        wiki / "wiki" / "decision" / "gone.md",
+        "gone",
+        "HaikeiLabs/kei-console: see frontend/src/gone.tsx:3.",
+        category="decision",
+    )
+    report = run_audit(wiki, stale_days=7, extra_repo_dirs=[str(root)])
+    dead = [f for f in report.findings if f.check == "dead_citation"]
+    assert len(dead) == 1
+    assert "kei-console" in dead[0].evidence
+    from haikei_wiki.audit import CONF_LIKELY
+
+    assert dead[0].confidence == CONF_LIKELY
+
+
+def test_citation_resolved_by_fallback_has_lower_confidence(tmp_path, monkeypatch):
+    """A page that only says 'kei' (the fallback token rule) still flags a
+    missing file, but at a lower confidence than an explicit repo mention."""
+    _no_default_roots(monkeypatch)
+    root = tmp_path / "repos"
+    _git_repo(root, "kei", files={"cmd/server/main.go": "package main\n"})
+    wiki = _coord_wiki(tmp_path)
+    _make_page(
+        wiki / "wiki" / "decision" / "fallback.md",
+        "fallback",
+        "The kei handler is in cmd/gone/main.go:3.",
+        category="decision",
+    )
+    report = run_audit(wiki, stale_days=7, extra_repo_dirs=[str(root)])
+    dead = [f for f in report.findings if f.check == "dead_citation"]
+    assert len(dead) == 1
+    from haikei_wiki.audit import CONF_POSSIBLY
+
+    assert dead[0].confidence == CONF_POSSIBLY
+
+
+def test_branch_in_page_repo_is_not_dead(tmp_path, monkeypatch):
+    _no_default_roots(monkeypatch)
+    root = tmp_path / "repos"
+    _git_repo(root, "kei", files={"a.go": "package a\n"})
+    _git_repo(root, "kei-console", files={"a.ts": "x\n"}, branches=("feat/console-x",))
+    wiki = _coord_wiki(tmp_path)
+    _make_page(
+        wiki / "wiki" / "claim" / "branch.md",
+        "branch",
+        "Kei work in kei-console on branch feat/console-x.",
+    )
+    report = run_audit(wiki, stale_days=7, extra_repo_dirs=[str(root)])
+    assert [f for f in report.findings if f.check == "dead_branch"] == []
+
+
+def test_branch_missing_from_page_repo_is_dead(tmp_path, monkeypatch):
+    _no_default_roots(monkeypatch)
+    root = tmp_path / "repos"
+    _git_repo(root, "kei-console", files={"a.ts": "x\n"})
+    wiki = _coord_wiki(tmp_path)
+    _make_page(
+        wiki / "wiki" / "claim" / "branch.md",
+        "branch",
+        "Work in kei-console on branch feat/never-here.",
+    )
+    report = run_audit(wiki, stale_days=7, extra_repo_dirs=[str(root)])
+    dead = [f for f in report.findings if f.check == "dead_branch"]
+    assert len(dead) == 1
+    assert "kei-console" in dead[0].evidence
+
+
+def test_path_starting_with_repo_name_is_tried_inside_that_repo(tmp_path, monkeypatch):
+    """`skills/x/SKILL.md` in a page about HaikeiLabs/skills is a path inside
+    the skills repo, not a `skills` prefix to strip."""
+    _no_default_roots(monkeypatch)
+    root = tmp_path / "repos"
+    _git_repo(root, "skills", files={"skills/kei-proxy/SKILL.md": "x\n" * 20})
+    wiki = _coord_wiki(tmp_path)
+    _make_page(
+        wiki / "wiki" / "decision" / "skill.md",
+        "skill",
+        "HaikeiLabs/skills: see skills/kei-proxy/SKILL.md:12.",
+        category="decision",
+    )
+    report = run_audit(wiki, stale_days=7, extra_repo_dirs=[str(root)])
+    assert [f for f in report.findings if f.check.endswith("_citation")] == []
+
+
+def test_discover_repos_registers_checkout_under_its_remote_name(tmp_path, monkeypatch):
+    _no_default_roots(monkeypatch)
+    from haikei_wiki import audit
+
+    root = tmp_path / "repos"
+    repo = _git_repo(root, "haikei-skills", files={"a.md": "x\n"})
+    subprocess.run(
+        ["git", "remote", "add", "origin", "git@github.com:HaikeiLabs/skills.git"],
+        cwd=repo,
+        capture_output=True,
+        check=True,
+    )
+    repos = audit.discover_repos(extra_dirs=[str(root)])
+    assert repos["skills"] == repo
+
+
+def test_local_home_path_is_not_an_owner_repo_mention(tmp_path, monkeypatch):
+    _no_default_roots(monkeypatch)
+    from haikei_wiki import audit
+
+    repos, _source = audit._page_repos("ran in /Users/soypete/code/haikei/kei", {})
+    assert "code" not in repos
+
+
+def test_missing_citation_found_in_unnamed_repo_needs_judgment(tmp_path, monkeypatch):
+    _no_default_roots(monkeypatch)
+    from haikei_wiki.audit import CONF_JUDGMENT
+
+    root = tmp_path / "repos"
+    _git_repo(root, "kei-console", files={"a.ts": "x\n"})
+    _git_repo(root, "kei-cli", files={"cmd/root.go": "package cmd\n"})
+    wiki = _coord_wiki(tmp_path)
+    _make_page(
+        wiki / "wiki" / "decision" / "elsewhere.md",
+        "elsewhere",
+        "HaikeiLabs/kei-console: see cmd/root.go:3.",
+        category="decision",
+    )
+    report = run_audit(wiki, stale_days=7, extra_repo_dirs=[str(root)])
+    dead = [f for f in report.findings if f.check == "dead_citation"]
+    assert len(dead) == 1
+    assert dead[0].confidence == CONF_JUDGMENT
+    assert "kei-cli" in dead[0].evidence
