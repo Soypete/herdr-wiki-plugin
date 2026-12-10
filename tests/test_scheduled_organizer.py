@@ -231,6 +231,79 @@ def test_plan_lifecycle_writes_touch_status_not_body(tmp_path):
     assert parse_frontmatter(before)[2] == parse_frontmatter(after)[2]
 
 
+# --- plan lifecycle via the CLI (verb -> state mapping) ---------------------
+
+
+def _plan_cli_wiki(tmp_path: Path, monkeypatch) -> Path:
+    wiki = _plan_wiki(tmp_path)
+    cfg = tmp_path / "cfg"
+    cfg.mkdir()
+    (cfg / "tbox.toml").write_text(STARTER.read_text())
+    monkeypatch.setenv("WIKI_PATH", str(wiki))
+    monkeypatch.setenv("HERDR_PLUGIN_CONFIG_DIR", str(cfg))
+    return wiki
+
+
+def test_cli_plan_complete_maps_verb_to_completed_state(tmp_path, monkeypatch):
+    """`wiki plan complete <page>` must set the lifecycle state 'completed'."""
+    from haikei_wiki.lifecycle import parse_frontmatter
+
+    wiki = _plan_cli_wiki(tmp_path, monkeypatch)
+    rc = cli.main(["plan", "complete", "phase-two-migrations"])
+    assert rc == 0
+    p = wiki / "wiki" / "plan" / "phase-two-migrations.md"
+    fields, _, _ = parse_frontmatter(p.read_text())
+    assert fields["status"] == "completed"
+    # the completed plan is no longer in takeover
+    assert plans.takeover(wiki) == []
+
+
+def test_cli_plan_archive_maps_verb_to_archived_state(tmp_path, monkeypatch):
+    """`wiki plan archive <page>` must set the lifecycle state 'archived'."""
+    from haikei_wiki.lifecycle import parse_frontmatter
+
+    wiki = _plan_cli_wiki(tmp_path, monkeypatch)
+    rc = cli.main(["plan", "archive", "phase-two-migrations"])
+    assert rc == 0
+    p = wiki / "wiki" / "plan" / "phase-two-migrations.md"
+    fields, _, _ = parse_frontmatter(p.read_text())
+    assert fields["status"] == "archived"
+    assert plans.takeover(wiki) == []
+
+
+def test_cli_plan_interrupt_maps_verb_and_requires_reason(tmp_path, monkeypatch):
+    """`wiki plan interrupt <page>` maps to 'interrupted'; reason is required."""
+    from haikei_wiki.lifecycle import parse_frontmatter
+
+    wiki = _plan_cli_wiki(tmp_path, monkeypatch)
+    # without a reason: fail (interrupt requires one)
+    rc = cli.main(["plan", "interrupt", "phase-two-migrations"])
+    assert rc == 2
+    p = wiki / "wiki" / "plan" / "phase-two-migrations.md"
+    fields, _, _ = parse_frontmatter(p.read_text())
+    assert fields.get("status") != "interrupted"
+    # with a reason: succeed and map to 'interrupted'
+    rc = cli.main(
+        ["plan", "interrupt", "phase-two-migrations", "--reason", "rate limited"]
+    )
+    assert rc == 0
+    fields, _, _ = parse_frontmatter(p.read_text())
+    assert fields["status"] == "interrupted"
+    assert fields["interrupt_reason"] == "rate limited"
+
+
+def test_cli_plan_active_maps_verb_to_active_state(tmp_path, monkeypatch):
+    """`wiki plan active <page>` keeps the lifecycle state 'active'."""
+    from haikei_wiki.lifecycle import parse_frontmatter
+
+    wiki = _plan_cli_wiki(tmp_path, monkeypatch)
+    rc = cli.main(["plan", "active", "phase-two-migrations"])
+    assert rc == 0
+    p = wiki / "wiki" / "plan" / "phase-two-migrations.md"
+    fields, _, _ = parse_frontmatter(p.read_text())
+    assert fields["status"] == "active"
+
+
 # --- migration ---------------------------------------------------------------
 
 
