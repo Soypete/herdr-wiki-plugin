@@ -1,0 +1,122 @@
+# GENERATED from starter_tbox.toml by `wiki vocab export --ttl`.
+# Do not edit by hand: edit the TOML and regenerate.
+@prefix hw: <https://soypete.github.io/herdr-wiki-plugin/ns/capture#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+
+hw: a owl:Ontology ;
+    rdfs:label "herdr wiki capture T-box"@en .
+
+hw:Coordination a owl:Class .
+hw:Knowledge a owl:Class .
+
+hw:Ack a owl:Class ;
+    rdfs:subClassOf hw:Coordination ;
+    rdfs:label "ack"@en ;
+    rdfs:comment "An acknowledgment that a handoff, request, or decision was received."@en .
+hw:Blocker a owl:Class ;
+    rdfs:subClassOf hw:Coordination ;
+    rdfs:label "blocker"@en ;
+    rdfs:comment "A blocking issue that stalls the dependent task until resolved."@en .
+hw:Claim a owl:Class ;
+    rdfs:subClassOf hw:Knowledge ;
+    rdfs:label "claim"@en ;
+    rdfs:comment "A discrete assertion extracted from a source, conversation, or pane."@en .
+hw:ContractChange a owl:Class ;
+    rdfs:subClassOf hw:Coordination ;
+    rdfs:label "contract_change"@en ;
+    rdfs:comment "A change to an inter-agent contract, such as the coordination protocol."@en .
+hw:Contradiction a owl:Class ;
+    rdfs:subClassOf hw:Knowledge ;
+    rdfs:label "contradiction"@en ;
+    rdfs:comment "A recorded conflict between two claims or pages."@en .
+hw:Decision a owl:Class ;
+    rdfs:subClassOf hw:Knowledge ;
+    rdfs:label "decision"@en ;
+    rdfs:comment "A recorded decision with its context and rationale."@en .
+hw:Entity a owl:Class ;
+    rdfs:subClassOf hw:Knowledge ;
+    rdfs:label "entity"@en ;
+    rdfs:comment "A named thing (person, project, tool, concept) worth its own page."@en .
+hw:Handoff a owl:Class ;
+    rdfs:subClassOf hw:Coordination ;
+    rdfs:label "handoff"@en ;
+    rdfs:comment "A task or claim passed from one agent or context to another."@en .
+hw:Plan a owl:Class ;
+    rdfs:subClassOf hw:Coordination ;
+    rdfs:label "plan"@en ;
+    rdfs:comment "A session-scoped execution plan with tasks, owners, status, and recoverable incomplete work."@en .
+hw:Release a owl:Class ;
+    rdfs:subClassOf hw:Coordination ;
+    rdfs:label "release"@en ;
+    rdfs:comment "A declared release of a resource, lock, or responsibility."@en .
+hw:Source a owl:Class ;
+    rdfs:subClassOf hw:Knowledge ;
+    rdfs:label "source"@en ;
+    rdfs:comment "An immutable raw source document ingested into the wiki (raw/ + a wiki page)."@en .
+
+hw:about a owl:ObjectProperty ;
+    owl:inverseOf hw:subjectOf ;
+    rdfs:label "about"@en ;
+    rdfs:comment "This capture is ABOUT the target: the target is its subject (an entity, repo, PR or page it describes). Prefer it over relates_to when one exists."@en .
+hw:acknowledges a owl:ObjectProperty ;
+    rdfs:domain hw:Ack ;
+    rdfs:domain hw:Handoff ;
+    rdfs:range hw:Blocker ;
+    rdfs:range hw:ContractChange ;
+    rdfs:range hw:Decision ;
+    rdfs:range hw:Handoff ;
+    rdfs:range hw:Plan ;
+    rdfs:range hw:Release ;
+    owl:inverseOf hw:acknowledgedBy ;
+    rdfs:label "acknowledges"@en ;
+    rdfs:comment "This capture acknowledges the target handoff, request, or decision."@en .
+hw:answers a owl:ObjectProperty ;
+    owl:inverseOf hw:answeredBy ;
+    rdfs:label "answers"@en ;
+    rdfs:comment "This capture answers the target request or question."@en .
+hw:blocks a owl:ObjectProperty ;
+    rdfs:domain hw:Blocker ;
+    owl:inverseOf hw:blockedBy ;
+    rdfs:label "blocks"@en ;
+    rdfs:comment "This capture blocks the target task until resolved."@en .
+hw:contradicts a owl:ObjectProperty, owl:SymmetricProperty ;
+    rdfs:label "contradicts"@en ;
+    rdfs:comment "This claim or page contradicts the target."@en .
+hw:derivedFrom a owl:ObjectProperty ;
+    owl:inverseOf hw:sourceOf ;
+    rdfs:label "derived_from"@en ;
+    rdfs:comment "This capture is derived from the target source/page."@en .
+hw:partOf a owl:ObjectProperty ;
+    rdfs:range hw:Plan ;
+    owl:inverseOf hw:hasPart ;
+    rdfs:label "part_of"@en ;
+    rdfs:comment "This capture belongs to the target plan (set automatically from the herdr session's bound plan)."@en .
+hw:relatesTo a owl:ObjectProperty, owl:SymmetricProperty ;
+    rdfs:label "relates_to"@en ;
+    rdfs:comment "A weaker association: the target is related context, not the subject. Use it when no sharper predicate fits."@en .
+hw:supersedes a owl:ObjectProperty ;
+    owl:inverseOf hw:supersededBy ;
+    rdfs:label "supersedes"@en ;
+    rdfs:comment "This capture replaces the target, which was true but no longer describes reality. Use it, not contradicts, when a newer decision or plan replaces an older one."@en .
+hw:supports a owl:ObjectProperty ;
+    owl:inverseOf hw:supportedBy ;
+    rdfs:label "supports"@en ;
+    rdfs:comment "This capture provides evidence supporting the target claim."@en .
+
+hw:acknowledgedBy a owl:ObjectProperty ;
+    rdfs:label "acknowledged_by"@en .
+hw:answeredBy a owl:ObjectProperty ;
+    rdfs:label "answered_by"@en .
+hw:blockedBy a owl:ObjectProperty ;
+    rdfs:label "blocked_by"@en .
+hw:hasPart a owl:ObjectProperty ;
+    rdfs:label "has_part"@en .
+hw:sourceOf a owl:ObjectProperty ;
+    rdfs:label "source_of"@en .
+hw:subjectOf a owl:ObjectProperty ;
+    rdfs:label "subject_of"@en .
+hw:supersededBy a owl:ObjectProperty ;
+    rdfs:label "superseded_by"@en .
+hw:supportedBy a owl:ObjectProperty ;
+    rdfs:label "supported_by"@en .
