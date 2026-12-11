@@ -267,11 +267,17 @@ vocabulary; it never invents new ones.
 Starter entity types: `source`, `claim`, `entity`, `contradiction`,
 `decision`, `blocker`, `handoff`, `ack`, `release`, `contract_change`.
 Starter link predicates: `derived_from`, `contradicts`, `supports`, `about`,
-`relates_to`, `answers`, `acknowledges`, `blocks`.
+`relates_to`, `answers`, `acknowledges`, `blocks`, `supersedes`, `part_of`.
 
-The file is a pure config artifact, shaped like a minimal T-box, so it can
-later be replaced by a proper capture T-box (a `.ttl`) without changing plugin
-code. To add a type or predicate, edit `tbox.toml` — that is a human decision.
+The file is a pure config artifact shaped like a minimal T-box. Optional
+`[classes]` and `[predicate_axioms.*]` tables add class groupings and
+domain, range and inverse axioms. Domain and range are advisory, and
+`wiki audit --vocabulary` reports mismatches. `wiki vocab export --ttl` renders
+the vocabulary as RDFS/OWL Turtle; the starter's rendering ships as
+`haikei_wiki/capture_tbox.ttl`. To add a type or predicate, edit `tbox.toml`
+— that is a human decision. `wiki vocab diff` shows drift from the starter,
+and `wiki migrate vocabulary` appends missing starter terms (append-only,
+opt-in).
 
 > Note: `vocabulary.py` seeds `$HERDR_PLUGIN_CONFIG_DIR/tbox.toml` from
 > `starter_tbox.toml` only on first run and never overwrites an existing file.

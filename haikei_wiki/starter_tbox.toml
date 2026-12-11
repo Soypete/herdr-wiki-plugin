@@ -9,7 +9,8 @@
 # This file is a pure config artifact, shaped like a minimal T-box
 # (entity types + link predicates) so it can later be replaced by a proper
 # capture T-box (a new .ttl in the Soypete/ontologies repo) without changing
-# plugin code. It is deliberately NOT the education T-box
+# plugin code. A Turtle rendering of this file ships as capture_tbox.ttl
+# (regenerate with `wiki vocab export --ttl --starter`). It is deliberately NOT the education T-box
 # (education/TBOX_LEARNING_SOFTWARE.ttl, namespace http://soypete.tech/l2ws/),
 # which models software curricula - not wiki captures. Captures must not be
 # typed with sw: terms.
@@ -31,8 +32,57 @@ contract_change = "A change to an inter-agent contract, such as the coordination
 derived_from = "This capture is derived from the target source/page."
 contradicts = "This claim or page contradicts the target."
 supports = "This capture provides evidence supporting the target claim."
-about = "This capture is about the target entity."
-relates_to = "General association with the target page."
+about = "This capture is ABOUT the target: the target is its subject (an entity, repo, PR or page it describes). Prefer it over relates_to when one exists."
+relates_to = "A weaker association: the target is related context, not the subject. Use it when no sharper predicate fits."
 answers = "This capture answers the target request or question."
 acknowledges = "This capture acknowledges the target handoff, request, or decision."
 blocks = "This capture blocks the target task until resolved."
+supersedes = "This capture replaces the target, which was true but no longer describes reality. Use it, not contradicts, when a newer decision or plan replaces an older one."
+part_of = "This capture belongs to the target plan (set automatically from the herdr session's bound plan)."
+
+# --- T-box axioms (optional; added after a review of 9k real captures) ------
+#
+# Classes group entity types so search and audit can ask for a whole family
+# (`--class coordination`). Every type should belong to exactly one class.
+[classes]
+knowledge = ["source", "claim", "entity", "contradiction", "decision"]
+coordination = ["plan", "handoff", "ack", "blocker", "release", "contract_change"]
+
+# Predicate axioms. Domain and range are ADVISORY: `wiki audit` reports a
+# mismatch, the write boundary never rejects one (agents legitimately use
+# e.g. `acknowledges` on handoffs). `inverse` names the edge read backwards,
+# used by graph traversal and backlinks; `symmetric` edges read the same
+# both ways. A predicate with no table here has no axioms.
+[predicate_axioms.derived_from]
+inverse = "source_of"
+
+[predicate_axioms.contradicts]
+symmetric = true
+
+[predicate_axioms.supports]
+inverse = "supported_by"
+
+[predicate_axioms.about]
+inverse = "subject_of"
+
+[predicate_axioms.relates_to]
+symmetric = true
+
+[predicate_axioms.answers]
+inverse = "answered_by"
+
+[predicate_axioms.acknowledges]
+domain = ["ack", "handoff"]
+range = ["handoff", "decision", "contract_change", "release", "plan", "blocker"]
+inverse = "acknowledged_by"
+
+[predicate_axioms.blocks]
+domain = ["blocker"]
+inverse = "blocked_by"
+
+[predicate_axioms.supersedes]
+inverse = "superseded_by"
+
+[predicate_axioms.part_of]
+range = ["plan"]
+inverse = "has_part"

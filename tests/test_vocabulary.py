@@ -157,3 +157,143 @@ def test_new_predicates_accepted_at_capture_write_boundary(tmp_path):
     landed = json.loads(inbox.pending()[0].read_text())
     assert landed["entity_type"] == "ack"
     assert landed["links"][0]["predicate"] == "answers"
+
+
+# --- T-box axioms (domain/range/inverse/classes), drift and TTL export -------
+
+AXIOM_TBOX = """
+[entity_types]
+ack = "an ack"
+handoff = "a handoff"
+blocker = "a blocker"
+plan = "a plan"
+
+[link_predicates]
+acknowledges = "acks the target"
+blocks = "blocks the target"
+part_of = "member of the target plan"
+relates_to = "loose association"
+
+[classes]
+coordination = ["ack", "handoff", "blocker", "plan"]
+
+[predicate_axioms.acknowledges]
+domain = ["ack"]
+range = ["handoff"]
+inverse = "acknowledged_by"
+
+[predicate_axioms.part_of]
+range = ["plan"]
+inverse = "has_part"
+
+[predicate_axioms.relates_to]
+symmetric = true
+"""
+
+
+def _axiom_vocab(tmp_path):
+    p = tmp_path / "tbox.toml"
+    p.write_text(AXIOM_TBOX)
+    return load_vocabulary(p)
+
+
+def test_plain_string_predicates_still_load_without_axioms():
+    vocab = load_vocabulary(STARTER)
+    # every starter predicate is usable with no axiom table required
+    for pred in vocab.link_predicates:
+        vocab.check_capture("claim", [{"predicate": pred, "target": "x"}])
+
+
+def test_domain_is_advisory_not_enforced_at_write(tmp_path):
+    """Real captures use predicates across types (9k-record audit), so a
+    domain mismatch never rejects a capture; it is reported instead."""
+    vocab = _axiom_vocab(tmp_path)
+    vocab.check_capture("handoff", [{"predicate": "acknowledges", "target": "h-1"}])
+    assert vocab.domain_violation("handoff", "acknowledges")
+    assert vocab.domain_violation("ack", "acknowledges") is None
+    assert vocab.domain_violation("handoff", "blocks") is None  # no axiom
+
+
+def test_range_violation_reported(tmp_path):
+    vocab = _axiom_vocab(tmp_path)
+    assert vocab.range_violation("part_of", "handoff")
+    assert vocab.range_violation("part_of", "plan") is None
+    assert vocab.range_violation("part_of", None) is None  # unresolved target
+
+
+def test_inverse_and_symmetric(tmp_path):
+    vocab = _axiom_vocab(tmp_path)
+    assert vocab.inverse_of("part_of") == "has_part"
+    assert vocab.inverse_of("relates_to") == "relates_to"
+    assert vocab.inverse_of("blocks") is None
+
+
+def test_classes_resolve_to_types(tmp_path):
+    vocab = _axiom_vocab(tmp_path)
+    assert vocab.types_in_class("coordination") == frozenset(
+        {"ack", "handoff", "blocker", "plan"}
+    )
+    with pytest.raises(VocabularyViolation):
+        vocab.types_in_class("nope")
+
+
+def test_axiom_naming_unknown_predicate_or_type_is_a_load_error(tmp_path):
+    p = tmp_path / "tbox.toml"
+    p.write_text(AXIOM_TBOX + '\n[predicate_axioms.ghost]\ndomain = ["ack"]\n')
+    with pytest.raises(ValueError, match="ghost"):
+        load_vocabulary(p)
+    p.write_text(AXIOM_TBOX.replace('range = ["plan"]', 'range = ["task"]'))
+    with pytest.raises(ValueError, match="task"):
+        load_vocabulary(p)
+    p.write_text(AXIOM_TBOX.replace('"ack", "handoff", "blocker", "plan"]', '"ack", "nope"]'))
+    with pytest.raises(ValueError, match="nope"):
+        load_vocabulary(p)
+
+
+def test_starter_has_supersedes_and_part_of_with_axioms():
+    vocab = load_vocabulary(STARTER)
+    assert {"supersedes", "part_of"} <= vocab.link_predicates
+    assert vocab.inverse_of("supersedes") == "superseded_by"
+    assert vocab.range_violation("part_of", "plan") is None
+    assert vocab.range_violation("part_of", "claim")
+    assert {"coordination", "knowledge"} <= set(vocab.classes)
+    # every type belongs to exactly one starter class
+    seen = [t for c in vocab.classes.values() for t in c]
+    assert sorted(seen) == sorted(vocab.entity_types)
+
+
+def test_vocabulary_diff_reports_drift_both_ways(tmp_path):
+    from haikei_wiki.vocabulary import diff_vocabulary
+
+    live = _axiom_vocab(tmp_path)
+    starter = load_vocabulary(STARTER)
+    d = diff_vocabulary(live, starter)
+    assert "supersedes" in d["missing_predicates"]
+    assert "claim" in d["missing_types"]
+    assert d["extra_types"] == []
+    assert d["extra_predicates"] == []
+
+
+def test_ttl_export_is_deterministic_and_covers_axioms():
+    from haikei_wiki.vocabulary import export_ttl
+
+    vocab = load_vocabulary(STARTER)
+    ttl = export_ttl(vocab)
+    assert ttl == export_ttl(load_vocabulary(STARTER))
+    assert "@prefix rdfs:" in ttl and "@prefix owl:" in ttl
+    assert "hw:Handoff a owl:Class" in ttl
+    assert "hw:partOf a owl:ObjectProperty" in ttl
+    assert "rdfs:range hw:Plan" in ttl
+    assert "owl:inverseOf hw:supersededBy" in ttl
+    assert "rdfs:subClassOf hw:Coordination" in ttl
+
+
+def test_committed_ttl_matches_starter_toml():
+    """capture_tbox.ttl is generated; regenerate with `wiki vocab export --ttl`."""
+    from haikei_wiki.vocabulary import export_ttl
+
+    committed = STARTER.parent / "capture_tbox.ttl"
+    assert committed.read_text() == export_ttl(load_vocabulary(STARTER)), (
+        "capture_tbox.ttl drifted from starter_tbox.toml; run "
+        "`wiki vocab export --ttl --starter > haikei_wiki/capture_tbox.ttl`"
+    )
