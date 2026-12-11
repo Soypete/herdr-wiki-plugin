@@ -34,6 +34,8 @@ class Provenance:
     tab: Optional[str] = None
     pane: Optional[str] = None
     selected_text: Optional[str] = None
+    session: Optional[str] = None
+    plan_id: Optional[str] = None
     raw: Optional[dict] = None
 
     def as_dict(self) -> dict:
@@ -47,6 +49,8 @@ class Provenance:
             "workspace_cwd": self.workspace_cwd,
             "tab": self.tab,
             "pane": self.pane,
+            "session": self.session,
+            "plan_id": self.plan_id,
         }
         if self.selected_text is not None:
             d["selected_text"] = self.selected_text
@@ -80,6 +84,7 @@ def parse_provenance(context: Optional[dict] = None) -> Provenance:
         tab=s("tab_id"),
         pane=s("focused_pane_id"),
         selected_text=s("selected_text"),
+        session=os.environ.get("HERDR_SESSION") or None,
         raw=context,
     )
 

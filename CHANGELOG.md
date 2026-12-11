@@ -4,6 +4,24 @@
 
 ### Added
 
+- **Plan provenance (PR 1).** `wiki plan start --title T --content C
+  [--ttl 7d] [--replace]` hands out a serial plan id (`P-0001`), binds the
+  current herdr session to it and captures the plan with `plan_id`,
+  `session`, `expires_at` and `status: active` metadata. Captures resolve
+  their plan on every write — `--plan <id>` / `--no-plan` first, then the
+  `WIKI_PLAN` env var, then the `$HERDR_SESSION` binding while that plan is
+  active — and record it in provenance plus a `part_of` link. `wiki plan
+  bind|unbind|extend|show|status|complete|interrupt|archive|active` accept
+  the serial id; `plan show <id> --json` lists the captures linked
+  `part_of` the plan from the inbox and processed records. `plan start`
+  refuses a second active plan in a session unless `--replace`, which
+  archives the old plan with a `supersedes` edge. Plans expire on their
+  TTL: organize and the daemon sweep overdue active plans to `expired`
+  (lazily applied on read, persisted by the sweep) and sync the filed
+  page's frontmatter. `wiki plan status` takeover merges registry plans
+  (active/interrupted/expired, with open tasks from the page or the plan's
+  capture) with legacy page-only plans; completing or archiving a plan
+  releases its session binding so the name can be reused.
 - **T-box axioms.** `tbox.toml` can now declare `[classes]` (the starter
   groups types into `knowledge` and `coordination`) and
   `[predicate_axioms.<name>]` with `domain`, `range`, `inverse` and
