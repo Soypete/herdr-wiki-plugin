@@ -523,18 +523,28 @@ def _plan(args) -> int:
     if action is None:
         print("usage: wiki plan status|active|complete|interrupt|archive <page>", file=sys.stderr)
         return 2
+    # The CLI verbs are not the lifecycle states: map each verb to the state
+    # plans.set_status() validates against (active, completed, interrupted,
+    # archived). Anything else is a real bad value and keeps the error.
+    verb_to_state = {
+        "active": plans_mod.ACTIVE,
+        "complete": plans_mod.COMPLETED,
+        "interrupt": plans_mod.INTERRUPTED,
+        "archive": plans_mod.ARCHIVED,
+    }
     if action not in ("status",):
+        status = verb_to_state.get(action, action)
         try:
             p = plans_mod.set_status(
                 args.page,
-                status=action,
+                status=status,
                 wiki_path=wiki_root(),
                 reason=getattr(args, "reason", None),
             )
         except plans_mod.PlanError as e:
             print(f"plan {action}: {e}", file=sys.stderr)
             return 2
-        print(f"{p.name}: status={action}")
+        print(f"{p.name}: status={status}")
     return 0
 
 
