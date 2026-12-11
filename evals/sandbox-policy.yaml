@@ -1,0 +1,50 @@
+# OpenShell sandbox policy for the eval sandbox (evals/Containerfile).
+# evals/host.sh sandbox fills in MODEL_HOST, MODEL_PORT, MODEL_BASE (from the
+# Kei model profile) and ALLOWED_IPS, and passes the result to
+# `openshell sandbox create --policy` as a temp file.
+#
+# Origin: HaikeiLabs/pi-agent-template openshell/sandbox-policy.yaml (MIT,
+# revision 57d58e8). Changes for the evals, nothing else:
+# - read-only: /opt/herdr-wiki-plugin (the plugin, the skills, the runners)
+#   and /opt/agentware (agentware-evals);
+# - read-write: /dev/ptmx and /dev/pts, for the terminals of herdr's panes;
+# - network: python3 (agentware-evals) may reach the model endpoint too, on
+#   the same two routes as node (Pi).
+#
+# - Filesystem: the image is read-only; only /sandbox, /tmp, /dev/null and
+#   the pty devices are writable. Landlock is required.
+# - Process: uid and gid 1000.
+# - Network: denied, except Pi (node) and agentware-evals (python3) to the
+#   model endpoint, GET <base>/models and POST <base>/chat/completions.
+#   kei-proxy's routes to the Kei control plane come from the kei-runtime
+#   provider profile (pi-agent-template openshell/providers/kei-runtime.yaml),
+#   which also holds the credential. herdr and `wiki` need no network.
+version: 1
+filesystem_policy:
+  include_workdir: false
+  read_only: ["/bin", "/usr", "/lib", "/etc", "/proc", "/dev/urandom", "/opt/agent", "/opt/kei", "/opt/kei-lime-pi", "/opt/pi", "/opt/herdr-wiki-plugin", "/opt/agentware"]
+  read_write: ["/sandbox", "/tmp", "/dev/null", "/dev/ptmx", "/dev/pts"]
+landlock:
+  compatibility: hard_requirement
+process:
+  run_as_user: "1000"
+  run_as_group: "1000"
+network_policies:
+  model:
+    name: model
+    endpoints:
+      - host: "{{MODEL_HOST}}"
+        port: {{MODEL_PORT}}
+        protocol: rest
+        enforcement: enforce
+        {{ALLOWED_IPS}}
+        rules:
+          - allow:
+              method: GET
+              path: "{{MODEL_BASE}}/models"
+          - allow:
+              method: POST
+              path: "{{MODEL_BASE}}/chat/completions"
+    binaries:
+      - path: "/usr/local/bin/node"
+      - path: "/usr/bin/python3.11"
