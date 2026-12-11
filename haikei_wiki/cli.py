@@ -493,6 +493,65 @@ def _migrate(args) -> int:
     return 0
 
 
+def _migrate_vocabulary(args) -> int:
+    """Append-only: add starter types, predicates, classes and axioms."""
+    from .vocabulary import STARTER_TBOX, migrate_vocabulary_text, vocabulary_path
+
+    cfg = vocabulary_path()
+    if not cfg.exists():
+        print(f"migrate: no installed vocabulary at {cfg}", file=sys.stderr)
+        return 2
+    text = cfg.read_text()
+    try:
+        new_text, changes = migrate_vocabulary_text(
+            text, load_vocabulary(cfg), load_vocabulary(STARTER_TBOX)
+        )
+    except ValueError as e:
+        print(f"migrate: {e}", file=sys.stderr)
+        return 2
+    if not changes:
+        print("vocabulary already has every starter term; nothing to do")
+        return 0
+    if not args.yes:
+        print(f"This appends to {cfg} (nothing is rewritten or removed):")
+        for c in changes:
+            print(f"  + {c}")
+        print("Re-run with --yes to apply.")
+        return 0
+    cfg.write_text(new_text)
+    load_vocabulary(cfg)  # fail loudly if the result does not parse
+    print(f"updated {cfg}: " + "; ".join(changes))
+    return 0
+
+
+def _vocab(args) -> int:
+    from .vocabulary import STARTER_TBOX, diff_vocabulary, export_ttl
+
+    if args.vocab_cmd == "export":
+        if not args.ttl:
+            print("vocab export: only --ttl is supported", file=sys.stderr)
+            return 2
+        vocab = load_vocabulary(STARTER_TBOX if args.starter else None)
+        sys.stdout.write(export_ttl(vocab))
+        return 0
+    if args.vocab_cmd == "diff":
+        d = diff_vocabulary(load_vocabulary(), load_vocabulary(STARTER_TBOX))
+        if args.json:
+            print(json.dumps(d, indent=2))
+            return 0
+        if not any(d.values()):
+            print("installed vocabulary matches the starter")
+            return 0
+        for key, values in d.items():
+            if values:
+                print(f"{key.replace('_', ' ')}: {', '.join(values)}")
+        if any(d[k] for k in ("missing_types", "missing_predicates", "missing_axioms", "missing_classes")):
+            print("run `wiki migrate vocabulary` to append what is missing")
+        return 0
+    print("usage: wiki vocab diff|export --ttl", file=sys.stderr)
+    return 2
+
+
 def _migrate_worker_capacity(args) -> int:
     """Write the commented worker-capacity example (no-op if present)."""
     from . import workers_config
@@ -564,6 +623,30 @@ def _organize(args=None) -> int:
         print(f"  {src} -> {rel}")
     for src, reason in result.rejected:
         print(f"  rejected {src}: {reason}", file=sys.stderr)
+    return 0
+
+
+def _audit_vocabulary(as_json: bool) -> int:
+    from .vocab_audit import vocabulary_audit
+
+    report = vocabulary_audit(wiki_root(), load_vocabulary())
+    if as_json:
+        print(json.dumps(report, indent=2))
+        return 0
+    c = report["counts"]
+    print(
+        f"vocabulary audit (advisory): {report['records_scanned']} records, "
+        f"{report['links_scanned']} links, {report['unresolved_targets']} targets outside the wiki"
+    )
+    print(
+        f"  domain {c['domain']}  range {c['range']}  "
+        f"unknown predicate {c['unknown_predicate']}  unknown type {c['unknown_type']}"
+    )
+    for row in report["top_rules"]:
+        print(f"  {row['count']:>5}  {row['kind']}: {row['rule']}")
+    for f in report["findings"]:
+        if f["kind"].startswith("unknown"):
+            print(f"  {f['kind']}: {f['record']} {f['detail']}")
     return 0
 
 
@@ -813,8 +896,14 @@ def main(argv=None) -> int:
         "migrate",
         help="opt-in migrations (e.g. add the plan entity type to tbox.toml)",
     )
-    p_migrate.add_argument("migration", nargs="?", default="", help="migration name (plan-vocabulary)")
+    p_migrate.add_argument("migration", nargs="?", default="", help="migration name (vocabulary, plan-vocabulary, worker-capacity)")
     p_migrate.add_argument("--yes", action="store_true", help="apply without prompting")
+
+    p_vocab = sub.add_parser("vocab", help="inspect the capture T-box (diff against the starter, export Turtle)")
+    p_vocab.add_argument("vocab_cmd", choices=["diff", "export"])
+    p_vocab.add_argument("--ttl", action="store_true", help="export: emit an RDFS/OWL Turtle T-box")
+    p_vocab.add_argument("--starter", action="store_true", help="export the shipped starter, not the installed vocabulary")
+    p_vocab.add_argument("--json", action="store_true")
 
     p_plan = sub.add_parser("plan", help="session plan lifecycle (active/completed/interrupted/archived)")
     p_plan.add_argument("plan_cmd", nargs="?", default=None, choices=["status", "active", "complete", "interrupt", "archive"])
@@ -850,6 +939,11 @@ def main(argv=None) -> int:
         action="append",
         default=[],
         help="with --collisions: restrict to these repos (repeatable)",
+    )
+    p_audit.add_argument(
+        "--vocabulary",
+        action="store_true",
+        help="advisory T-box check: domain/range mismatches and unknown types or predicates",
     )
     p_audit.add_argument(
         "--structural",
@@ -914,15 +1008,21 @@ def main(argv=None) -> int:
     if args.cmd == "migrate":
         if args.migration == "worker-capacity":
             return _migrate_worker_capacity(args)
+        if args.migration == "vocabulary":
+            return _migrate_vocabulary(args)
         if args.migration and args.migration != "plan-vocabulary":
             print(
-                "unknown migration: {0} (known: plan-vocabulary, worker-capacity)".format(args.migration),
+                "unknown migration: {0} (known: vocabulary, plan-vocabulary, worker-capacity)".format(args.migration),
                 file=sys.stderr,
             )
             return 2
         return _migrate(args)
+    if args.cmd == "vocab":
+        return _vocab(args)
     if args.cmd == "plan":
         return _plan(args)
+    if args.cmd == "audit" and getattr(args, "vocabulary", False):
+        return _audit_vocabulary(args.json)
     if args.cmd == "audit":
         return _audit(args.json, args.stale_days, args.repo_dir, args.structural, getattr(args, "collisions", False), getattr(args, "col_repo", []))
     if args.cmd == "delete":
