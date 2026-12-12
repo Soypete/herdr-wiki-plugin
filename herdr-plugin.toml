@@ -1,8 +1,8 @@
 id = "herdr.wiki"
 name = "Herdr Wiki"
-version = "0.1.0"
+version = "0.2.0"
 min_herdr_version = "0.7.5"
-description = "Search the LLM-Wiki and capture provenance-tagged notes into its inbox"
+description = "A shared, provenance-tagged wiki for herdr agent swarms"
 platforms = ["linux", "macos"]
 
 [[actions]]
