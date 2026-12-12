@@ -14,6 +14,7 @@ A separate organizer pass (organizer.py) is the only writer to the graph.
 
 import json
 import os
+import sys
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -94,6 +95,14 @@ class CaptureInbox:
         predicate. Nothing is normalized or coerced.
         """
         vocab.check_capture(capture.entity_type, capture.links)
+        if vocab.missing_part_of(capture.links):
+            # Owner decision (PR 7): part_of is never fatal. One stderr line,
+            # the capture still lands.
+            print(
+                "note: 'part_of' is not in the loaded vocabulary; the link was "
+                "kept - run `wiki migrate vocabulary` to add the predicate",
+                file=sys.stderr,
+            )
         if not capture.title.strip():
             raise CaptureError("capture title must be non-empty")
         if not capture.content.strip():
