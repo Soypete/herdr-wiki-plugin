@@ -8,7 +8,7 @@ the evals' own Kei runtime installation. **Manual runs only, never CI.**
 
 | File | What it is |
 | --- | --- |
-| `Containerfile` | The eval image: the template image pinned by digest, plus herdr (pinned, sha256-checked), agentware-evals (hash-pinned wheels), python3, this plugin and `wiki` |
+| `Dockerfile` | The eval image: the template image pinned by tag and digest, plus herdr (pinned, sha256-checked), agentware-evals (hash-pinned wheels), python3, this plugin and `wiki` |
 | `requirements-agentware.txt` | `haikeilabs-agentware[evals]==0.20.0` and its dependencies, with hashes for linux aarch64 and x86_64 |
 | `sandbox-policy.yaml` | The template's sandbox policy, plus the plugin, the agentware venv, the pty devices, and python3 to the model endpoint |
 | `run.sh` | Runs in the sandbox: resolves the Kei model profile, starts `herdr server`, runs each skill's suite with agentware-evals in a herdr pane |
@@ -92,7 +92,7 @@ everything it writes. The model is still the one Kei assigns to the agent.
 From the repository root:
 
 ```sh
-evals/host.sh build                                          # podman build -f evals/Containerfile
+evals/host.sh build                                          # podman build -f evals/Dockerfile
 evals/host.sh provider --workspace WS --profile PROFILE      # Kei installation + OpenShell provider
 evals/host.sh sandbox                                        # openshell sandbox create (--recreate after a rebuild)
 evals/host.sh run                                            # every skill's suite.json
@@ -141,7 +141,7 @@ You can grade a legacy run again on the host with Claude:
 
 | Step | Status |
 | --- | --- |
-| `podman build -f evals/Containerfile .` (arm64): base digest pulled, herdr sha256, agentware wheel hashes, `herdr plugin link` | Tested |
+| `podman build -f evals/Dockerfile .` (arm64): base digest pulled, herdr sha256, agentware wheel hashes, `herdr plugin link` | Tested |
 | `run.sh` in the image under plain podman, with a stub kei-proxy, a placeholder token and a local fake model. Covers: profile resolution, `herdr server`, plugin linked, agentware-evals in a pane scoring a suite, exit codes, endpoint absent from outputs | Tested |
 | `run.sh --legacy` under podman, with a stub `start-pi`: answers in herdr panes, grading with `--grader pi` | Tested |
 | `host.sh provider` and `sandbox` with stub `kei`/`openshell`: the credential only in `provider create`'s environment, the state file 0600, the policy rendered | Tested |
@@ -153,8 +153,10 @@ You can grade a legacy run again on the host with Claude:
 
 - **Base image.** Take `image=` from the new pi-agent-template release's
   `IMAGE_DIGEST.txt` (`gh release download vX.Y.Z -R
-  HaikeiLabs/pi-agent-template -p IMAGE_DIGEST.txt`). Check `sandbox-policy.yaml`
-  against that release's `openshell/sandbox-policy.yaml`.
+  HaikeiLabs/pi-agent-template -p IMAGE_DIGEST.txt`) and write it as
+  `<repo>:vX.Y.Z@sha256:...`: the digest is enforced, the tag only names the
+  version, so change both. Check `sandbox-policy.yaml` against that release's
+  `openshell/sandbox-policy.yaml`.
 - **herdr.** Set `HERDR_VERSION` and the two sums from `gh api
   repos/herdrdev/herdr/releases/tags/vX.Y.Z -q '.assets[]|.name+" "+.digest'`.
 - **agentware.** In an empty directory, for `m` in `aarch64` and `x86_64`:

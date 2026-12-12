@@ -2,11 +2,12 @@
 # kei-proxy, start-pi) plus herdr, agentware-evals, python3, this plugin and
 # `wiki`. Build from the repository root (evals/host.sh build does):
 #
-#   podman build -f evals/Containerfile -t localhost/herdr-evals:dev .
+#   podman build -f evals/Dockerfile -t localhost/herdr-evals:dev .
 #
 # Every input is pinned:
-# - the base is the released template image, by the digest in the v0.1.0
-#   release's IMAGE_DIGEST.txt (HaikeiLabs/pi-agent-template, revision 57d58e8);
+# - the base is the released template image: the v0.1.0 tag for the reader, and
+#   the digest in that release's IMAGE_DIGEST.txt, which is what is enforced
+#   (HaikeiLabs/pi-agent-template, revision 57d58e8);
 # - herdr is the GitHub release binary, checked against the sha256 GitHub
 #   records for the release asset;
 # - agentware-evals and its dependencies are wheels checked against
@@ -14,7 +15,7 @@
 # No secret is in any layer: the Kei runtime credential reaches the sandbox
 # only as an OpenShell provider placeholder (evals/README.md).
 
-ARG BASE_IMAGE=public.ecr.aws/o1a1k4g0/pi-agent@sha256:12babd94f951f1cf828696bcdad6c13d04569fd586f0b9412797b64e9fe23417
+ARG BASE_IMAGE=public.ecr.aws/o1a1k4g0/pi-agent:v0.1.0@sha256:12babd94f951f1cf828696bcdad6c13d04569fd586f0b9412797b64e9fe23417
 # The template's own build image (node:22-bookworm-slim, multi-arch index).
 ARG FETCH_IMAGE=docker.io/library/node:22-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb
 

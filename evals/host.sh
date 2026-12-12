@@ -55,7 +55,7 @@ build() {
 	local sha
 	sha=$(git -C "$root" rev-parse HEAD)
 	git -C "$root" diff --quiet HEAD -- || sha=$sha-dirty
-	podman build -f "$root/evals/Containerfile" --build-arg "GIT_SHA=$sha" -t "$image" "$root"
+	podman build -f "$root/evals/Dockerfile" --build-arg "GIT_SHA=$sha" -t "$image" "$root"
 	put image "$image"
 	say "built $image ($sha)"
 }
