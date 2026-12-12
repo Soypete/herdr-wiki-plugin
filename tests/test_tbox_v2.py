@@ -164,6 +164,25 @@ def test_diff_reports_missing_metadata_and_description_differs(tmp_path, monkeyp
     assert "handoff" in d["description_differs"]
 
 
+def test_migrate_definitions_preview_says_it_replaces_descriptions(tmp_path, monkeypatch, capsys):
+    """--definitions DOES rewrite: it replaces the user's one-line
+    description with the starter's classification, and the preview says so
+    plainly, showing the old text when it differs from the starter."""
+    cfg = tmp_path / "cfg"
+    cfg.mkdir()
+    (cfg / "tbox.toml").write_text(_old_string_tbox())
+    monkeypatch.setenv("HERDR_PLUGIN_CONFIG_DIR", str(cfg))
+    import haikei_wiki.cli as cli
+
+    assert cli.main(["migrate", "vocabulary", "--definitions"]) == 0
+    out = capsys.readouterr().out
+    assert "replaces the one-line description" in out
+    # handoff's old description differs from the starter's -> shown
+    assert "A task or claim passed from one agent or context to another." in out
+    # decision's string description equals the starter's -> listed, no old text
+    assert "decision" in out
+
+
 def test_migrate_definitions_is_opt_in_and_prints_first(tmp_path, monkeypatch, capsys):
     cfg = tmp_path / "cfg"
     cfg.mkdir()
@@ -370,7 +389,10 @@ def test_organize_keeps_part_of_link_when_unknown(tmp_path, monkeypatch, capsys)
     result = organizer.organize(wiki_path=wiki)
     assert len(result.organized) == 1
     assert not result.rejected
-    page = wiki / "wiki" / "handoff" / "handoff-to-the-graph.md"
+    # organize v2 (PR 8): page named by capture id; title slug aliased
+    aliases = json.loads((wiki / ".aliases.json").read_text())
+    assert aliases["wiki/handoff/handoff-to-the-graph.md"].endswith(".md")
+    page = wiki / aliases["wiki/handoff/handoff-to-the-graph.md"]
     assert page.exists()
     assert "part_of: [[P-0001]]" in page.read_text()
 

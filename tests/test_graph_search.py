@@ -52,6 +52,24 @@ def _record_id(wiki, title):
     raise AssertionError(f"no inbox record titled {title!r}")
 
 
+def _page_ref(wiki, title_prefix):
+    """The wiki-relative path of an organized page by record title.
+
+    organize v2 names pages by capture id, so tests resolve the filed page
+    through the processed record (the alias map keeps old slugs working for
+    users, not for tests that must be deterministic).
+    """
+    for p in sorted((wiki / "inbox" / "processed").glob("*.json")):
+        rec = json.loads(p.read_text())
+        if str(rec.get("title", "")).startswith(title_prefix):
+            return f"wiki/{rec['entity_type']}/{rec['id']}.md"
+    raise AssertionError(f"no processed record titled {title_prefix!r}")
+
+
+def _plan_page(wiki):
+    return next((wiki / "wiki" / "plan").glob("*.md")).relative_to(wiki).as_posix()
+
+
 def _page(wiki, cat, slug, body, links=()):
     """Hand-write a wiki page; links are (predicate, target) pairs."""
     p = wiki / "wiki" / cat / f"{slug}.md"
@@ -67,6 +85,89 @@ def _page(wiki, cat, slug, body, links=()):
 
 def _organize(wiki):
     assert cli.main(["organize"]) == 0
+
+
+# --- organized capture ids resolve to their pages (PR 58 review fix 4) ---------
+
+
+def test_graph_resolves_organized_inbox_id_to_its_page(tmp_path, monkeypatch):
+    from haikei_wiki import graph as graph_mod
+
+    wiki = _isolate(tmp_path, monkeypatch)
+    _capture(wiki, "Filing target", "claim", "the body")
+    rid = _record_id(wiki, "Filing target")
+    _organize(wiki)
+    page_ref = _page_ref(wiki, "Filing target")
+    _page(wiki, "decision", "hop-b", "# b\n")
+    page_file = wiki / page_ref
+    page_file.write_text(page_file.read_text() + "\n## Links\n\n- relates_to: [[decision/hop-b]]\n")
+
+    g = graph_mod.build_graph(wiki)
+    # the organized id now IS the page: one node, not record + page
+    assert graph_mod.resolve_ref(g, f"inbox:{rid}") == page_ref
+    assert graph_mod.resolve_ref(g, f"inbox:processed:{rid}") == page_ref
+    assert f"inbox:processed:{rid}" not in g.nodes
+    hits = graph_mod.bfs(g, f"inbox:{rid}", depth=1)
+    assert hits == graph_mod.bfs(g, page_ref, depth=1)
+    assert any(h.ref == "wiki/decision/hop-b.md" for h in hits)
+
+
+def test_graph_keeps_processed_node_when_no_page_exists(tmp_path, monkeypatch):
+    """Pre-L5 processed records (filed under slugs or never filed) stay nodes."""
+    from haikei_wiki import graph as graph_mod
+
+    wiki = _isolate(tmp_path, monkeypatch)
+    processed = wiki / "inbox" / "processed"
+    processed.mkdir(parents=True)
+    rid = "20261001T144448933485-old9"
+    (processed / f"{rid}.json").write_text(json.dumps({
+        "id": rid, "title": "old handoff", "entity_type": "handoff",
+        "content": "old", "links": [], "created_at": "2026-10-01T14:44:48",
+    }))
+    g = graph_mod.build_graph(wiki)
+    assert graph_mod.resolve_ref(g, f"inbox:{rid}") == f"inbox:processed:{rid}"
+    assert f"inbox:processed:{rid}" in g.nodes
+
+
+# --- pre-L5 pages keep resolvable [[inbox:]] links (PR 58 review fix 5) --------
+
+
+def test_pre_l5_page_inbox_links_resolve_when_shown_and_walked(
+    tmp_path, monkeypatch, capsys
+):
+    from haikei_wiki import graph as graph_mod
+
+    wiki = _isolate(tmp_path, monkeypatch)
+    processed = wiki / "inbox" / "processed"
+    processed.mkdir(parents=True)
+    rid = "20261001T144448933485-old1"
+    (processed / f"{rid}.json").write_text(json.dumps({
+        "id": rid, "title": "old decision", "entity_type": "decision",
+        "content": "the old decision text", "links": [],
+        "created_at": "2026-10-01T14:44:48",
+    }))
+    # a pre-L5 page: slug filename, [[inbox:<id>]] link left as written
+    page = wiki / "wiki" / "decision" / "old-summary.md"
+    page.parent.mkdir(parents=True, exist_ok=True)
+    page.write_text(
+        "---\ntitle: old summary\ncategory: decision\ncreated: 2026-10-01\n---\n\n"
+        f"See [[inbox:{rid}|the old decision]].\n"
+    )
+
+    # shown: the link stays and the target resolves to the processed record
+    rc = cli.main(["show", "decision/old-summary"])
+    assert rc == 0
+    assert f"[[inbox:{rid}" in capsys.readouterr().out
+    rc = cli.main(["show", f"inbox:{rid}"])
+    out = capsys.readouterr().out
+    assert rc == 0
+    assert "the old decision text" in out
+    assert f"inbox:processed:{rid}" in out
+
+    # walked: bfs from the page reaches the record node
+    g = graph_mod.build_graph(wiki)
+    hits = graph_mod.bfs(g, "wiki/decision/old-summary.md", depth=1)
+    assert any(h.ref == f"inbox:processed:{rid}" for h in hits)
 
 
 # --- graph traversal ----------------------------------------------------------
@@ -99,19 +200,20 @@ def test_graph_reaches_plan_through_part_of_and_inverse(tmp_path, monkeypatch):
     _capture(wiki, "cap one", "claim", "one body", links=["part_of:P-0001"])
     _capture(wiki, "cap two", "claim", "two body", links=["part_of:P-0001"])
     _organize(wiki)
-    plan_page = "wiki/plan/p-0001-ship-v2.md"
-    assert (wiki / plan_page).is_file()
+    plan_page = _plan_page(wiki)
+    cap_one = _page_ref(wiki, "cap one")
+    cap_two = _page_ref(wiki, "cap two")
 
     g = graph_mod.build_graph(wiki)
     # forward: a capture reaches its plan via part_of
-    hits = graph_mod.bfs(g, "wiki/claim/cap-one.md", depth=1)
+    hits = graph_mod.bfs(g, cap_one, depth=1)
     plan_hits = [h for h in hits if h.ref == plan_page]
     assert plan_hits and plan_hits[0].via == "part_of"
     # inverse: the plan page reaches its captures via has_part
     hits = graph_mod.bfs(g, plan_page, depth=1)
     via = {h.ref: h.via for h in hits}
-    assert via["wiki/claim/cap-one.md"] == "has_part"
-    assert via["wiki/claim/cap-two.md"] == "has_part"
+    assert via[cap_one] == "has_part"
+    assert via[cap_two] == "has_part"
 
 
 def test_graph_traverses_inbox_record_links(tmp_path, monkeypatch):
@@ -157,7 +259,7 @@ def test_explain_path_counts_real_inbound_hops(tmp_path, monkeypatch):
     assert exp.total_hops >= 1
     assert exp.steps, "explain_path must list the inbound steps, not return 0 hops"
     step = exp.steps[0]
-    assert "rollback" in step["from"]
+    assert step["from"] == _page_ref(wiki, "rollback decision")
     assert step["predicate"] == "answers"
     assert step["to"] == blocker_page
 
@@ -178,22 +280,24 @@ def test_search_expand_adds_linked_neighbours(tmp_path, monkeypatch, capsys):
     assert cli.main(["plan", "start", "--title", "ship v2", "--content", "plan body", "--no-bind"]) == 0
     _capture(wiki, "cap one", "claim", "unique zebra body", links=["part_of:P-0001"])
     _organize(wiki)
+    plan_page = _plan_page(wiki)
     capsys.readouterr()  # drain capture/organize output
 
     assert cli.main(["search", "zebra", "--expand", "1", "--json"]) == 0
     out = json.loads(capsys.readouterr().out)
     rows = out["results"]
-    assert rows and rows[0]["path"].endswith("cap-one.md")
+    # search rows carry absolute paths; the graph links are wiki-relative
+    assert rows and rows[0]["path"].endswith(_page_ref(wiki, "cap one"))
     links = rows[0]["links"]
     assert any(
-        l["path"] == "wiki/plan/p-0001-ship-v2.md" and l["via"] == "part_of"
+        l["path"] == plan_page and l["via"] == "part_of"
         for l in links
     )
 
     assert cli.main(["search", "zebra", "--expand", "1"]) == 0
     text = capsys.readouterr().out
     assert "via part_of" in text
-    assert "wiki/plan/p-0001-ship-v2.md" in text
+    assert plan_page in text
 
 
 def test_search_type_and_status_filters(tmp_path, monkeypatch, capsys):
@@ -203,13 +307,13 @@ def test_search_type_and_status_filters(tmp_path, monkeypatch, capsys):
     ) == 0
     _capture(wiki, "cap one", "claim", "unique zebra body")
     _organize(wiki)
-    plan_page = "wiki/plan/p-0001-ship-v2.md"
+    plan_page = _plan_page(wiki)
 
     # active plan: type+status filter selects the plan page only
     capsys.readouterr()
     assert cli.main(["search", "zebra", "--type", "plan", "--status", "active", "--json"]) == 0
     rows = json.loads(capsys.readouterr().out)["results"]
-    assert [Path(r["path"]).name for r in rows] == ["p-0001-ship-v2.md"]
+    assert [Path(r["path"]).name for r in rows] == [Path(plan_page).name]
 
     # backdate the plan, let the organize sweep expire it, re-file status
     reg = PlanRegistry(wiki)
@@ -221,7 +325,7 @@ def test_search_type_and_status_filters(tmp_path, monkeypatch, capsys):
     capsys.readouterr()
     assert cli.main(["search", "zebra", "--type", "plan", "--status", "expired", "--json"]) == 0
     rows = json.loads(capsys.readouterr().out)["results"]
-    assert [Path(r["path"]).name for r in rows] == ["p-0001-ship-v2.md"]
+    assert [Path(r["path"]).name for r in rows] == [Path(plan_page).name]
     assert cli.main(["search", "zebra", "--type", "plan", "--status", "active", "--json"]) == 0
     assert json.loads(capsys.readouterr().out)["results"] == []
 
@@ -236,13 +340,13 @@ def test_search_plan_filter(tmp_path, monkeypatch, capsys):
     capsys.readouterr()
     assert cli.main(["search", "zebra", "--plan", "P-0001", "--json"]) == 0
     rows = json.loads(capsys.readouterr().out)["results"]
-    assert [Path(r["path"]).name for r in rows] == ["in-plan.md"]
+    assert [Path(r["path"]).name for r in rows] == [Path(_page_ref(wiki, "in plan")).name]
 
     # the plan page itself also matches its own plan filter
     capsys.readouterr()
     assert cli.main(["search", "quartz", "--plan", "P-0001", "--json"]) == 0
     rows = json.loads(capsys.readouterr().out)["results"]
-    assert [Path(r["path"]).name for r in rows] == ["p-0001-ship-v2.md"]
+    assert [Path(r["path"]).name for r in rows] == [Path(_plan_page(wiki)).name]
 
 
 # --- graph CLI ----------------------------------------------------------------

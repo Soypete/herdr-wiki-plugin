@@ -7,7 +7,10 @@ and predicated ``- predicate: [[target]]`` Links bullets) and capture links
 (``{"predicate": ..., "target": ...}``). Link targets resolve to pages by
 full path, ``category/slug`` or unique stem; ``P-NNNN`` targets resolve to
 the plan page carrying that ``plan_id`` frontmatter; ``inbox:<id>`` targets
-resolve to the pending record, or to its processed copy once organized.
+resolve to the pending record, to its filed page once organized (the
+organized capture id IS the page — the graph never holds the processed
+record and its page as two nodes), or to its processed copy when no page
+exists (records filed before organize v2).
 
 Traversal (``bfs``) follows outbound edges and, via the vocabulary's
 inverses, inbound ones too: ``part_of`` reaches a plan page forward and
@@ -37,6 +40,7 @@ LINK_BULLET_RE = re.compile(
 _FM_TITLE_RE = re.compile(r"^title:\s*(.+)$", re.M)
 _FM_CATEGORY_RE = re.compile(r"^category:\s*(.+)$", re.M)
 _FM_PLAN_ID_RE = re.compile(r"^plan_id:\s*(P-\d{4,})\s*$", re.M)
+_FM_CAPTURE_ID_RE = re.compile(r"^capture_id:\s*(\S+)\s*$", re.M)
 
 
 @dataclass(frozen=True)
@@ -63,7 +67,9 @@ class Graph:
     out: dict = field(default_factory=dict)          # ref -> [Edge]
     inn: dict = field(default_factory=dict)          # ref -> [Edge]
     plan_pages: dict = field(default_factory=dict)   # plan_id -> page ref
+    capture_pages: dict = field(default_factory=dict)  # capture_id -> page ref
     stems: dict = field(default_factory=dict)        # slug -> [page refs]
+    aliases: dict = field(default_factory=dict)      # slug rel -> page rel
     raw_links: list = field(default_factory=list)    # [(src ref, predicate, target)]
 
 
@@ -88,6 +94,9 @@ def _page_title(text: str, stem: str) -> str:
 def build_graph(wiki_path: Path | None = None) -> Graph:
     root = Path(wiki_path) if wiki_path else wiki_root()
     g = Graph(root=root)
+    from .aliases import load_aliases
+
+    g.aliases = load_aliases(root)
     # Two passes: every node must be known before link targets resolve
     # (a capture page scanned before its plan page would drop its part_of
     # edge, since bare plan ids resolve through the plan_id frontmatter map).
@@ -119,6 +128,7 @@ def _scan_pages(g: Graph) -> None:
         if m:
             category = m.group(1).strip().strip('"')
         plan_m = _FM_PLAN_ID_RE.search(text)
+        cap_m = _FM_CAPTURE_ID_RE.search(text)
         node = Node(
             ref=rel,
             title=_page_title(text, path.stem),
@@ -130,6 +140,8 @@ def _scan_pages(g: Graph) -> None:
         g.stems.setdefault(path.stem, []).append(rel)
         if plan_m:
             g.plan_pages[plan_m.group(1)] = rel
+        if cap_m:
+            g.capture_pages[cap_m.group(1)] = rel
         # links: predicated bullets first, then raw wikilinks outside them
         bullets = list(LINK_BULLET_RE.finditer(text))
         for m in bullets:
@@ -151,6 +163,10 @@ def _scan_records(g: Graph, records_dir: Path, prefix: str, kind: str) -> None:
         except (OSError, json.JSONDecodeError):
             continue
         ref = f"{prefix}{record.get('id', path.stem)}"
+        # a processed record whose capture was filed as a page is that page
+        # (one node, not two); its links live on the page
+        if kind == "processed" and ref[len(prefix):] in g.capture_pages:
+            continue
         node = Node(
             ref=ref,
             title=str(record.get("title", "")),
@@ -187,13 +203,16 @@ def resolve_ref(g: Graph, target: str) -> str | None:
         return None
     if t.startswith("inbox:"):
         rid = t[len("inbox:"):]
-        if rid.startswith("processed:"):
+        processed = rid.startswith("processed:")
+        if processed:
             rid = rid[len("processed:"):]
-            if (g.root / "inbox" / "processed" / f"{rid}.json").is_file():
-                return f"inbox:processed:{rid}"
-            return None
-        if (g.root / "inbox" / f"{rid}.json").is_file():
+        if not processed and (g.root / "inbox" / f"{rid}.json").is_file():
             return f"inbox:{rid}"
+        # an organized capture id IS its filed page: one node, not the
+        # processed record and the page as two separate nodes
+        page_ref = g.capture_pages.get(rid)
+        if page_ref and (g.root / page_ref).is_file():
+            return page_ref
         if (g.root / "inbox" / "processed" / f"{rid}.json").is_file():
             return f"inbox:processed:{rid}"
         return None
@@ -204,15 +223,35 @@ def resolve_ref(g: Graph, target: str) -> str | None:
         cand = t if t.endswith(".md") else f"{t}.md"
         if (g.root / cand).is_file():
             return cand
-        return None
+        return _alias_ref(g, t)
     if "/" in t:
         cand = t if t.endswith(".md") else f"{t}.md"
         if (g.root / "wiki" / cand).is_file():
             return f"wiki/{cand}"
-        return None
+        return _alias_ref(g, t)
     refs = g.stems.get(t, [])
     if len(refs) == 1:
         return refs[0]
+    return _alias_ref(g, t)
+
+
+def _alias_ref(g: Graph, target: str) -> str | None:
+    """Resolve through the slug alias map (organize v2).
+
+    Only consulted when no real page matched; the alias target must exist.
+    Alias keys are `wiki/<category>/<slug>.md`.
+    """
+    if not g.aliases:
+        return None
+    base = target.strip()
+    if base.endswith(".md"):
+        base = base[:-3]
+    if base.startswith("wiki/"):
+        base = base[len("wiki/"):]
+    for key in (f"wiki/{base}.md", base):
+        target_rel = g.aliases.get(key)
+        if target_rel and (g.root / target_rel).is_file():
+            return target_rel
     return None
 
 

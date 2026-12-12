@@ -191,7 +191,9 @@ class LLMWiki:
             )
         return results
 
-    def write(self, title: str, content: str, category: str = "general") -> str:
+    def write(
+        self, title: str, content: str, category: str = "general", filename: str = ""
+    ) -> str:
         """
         Write a new wiki page.
 
@@ -199,12 +201,20 @@ class LLMWiki:
             title: Page title
             content: Page content (markdown)
             category: Category/folder for organization
+            filename: optional file stem override (organize v2 names pages
+                by capture id). Empty = derive the slug from the title.
 
         Returns: path to created file
         """
-        # Sanitize title for filename
-        safe_title = "".join(c if c.isalnum() or c in "- " else "_" for c in title)
-        safe_title = safe_title.lower().replace(" ", "-")
+        if filename:
+            # capture ids are [A-Za-z0-9_-]+; sanitize defensively anyway
+            safe_title = "".join(
+                c if c.isalnum() or c in "-_" else "_" for c in str(filename)
+            )
+        else:
+            # Sanitize title for filename
+            safe_title = "".join(c if c.isalnum() or c in "- " else "_" for c in title)
+            safe_title = safe_title.lower().replace(" ", "-")
 
         category_dir = self.wiki_dir / category
         category_dir.mkdir(parents=True, exist_ok=True)
@@ -393,8 +403,9 @@ class LLMWikiAdapter:
         """Write new content to wiki."""
         title = metadata.get("title", "Untitled")
         category = metadata.get("category", "general")
+        filename = str(metadata.get("filename", "") or "")
 
-        return self.wiki.write(title, input, category)
+        return self.wiki.write(title, input, category, filename=filename)
 
     def link_memory(
         self,

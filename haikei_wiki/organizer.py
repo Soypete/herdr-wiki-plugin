@@ -5,8 +5,16 @@ writes wiki/ pages and index.md (through the existing LLMWikiAdapter). It:
 
 - re-validates every record against the closed capture vocabulary
   (it PROPOSES types from the vocabulary; it never adds new ones),
-- writes one page per capture via adapter.write_memory, embedding the
-  capture's links as wikilinks in the page content,
+- writes one page per capture via adapter.write_memory, named by the
+  capture id (organize v2, PR 8 — old slug pages stay and an alias map
+  in .aliases.json keeps their names resolving), embedding the capture's
+  links as wikilinks in the page content,
+- stamps provenance onto the page frontmatter (capture_id, captured_at,
+  agent/session when the record carries them),
+- rewrites `inbox:<id>` link targets on the pages it files to the target
+  page's path (dead targets — ids that never file — stay as written),
+- resolves `supersedes:<id or path>` links: the target page is stamped
+  `status: superseded` + `superseded_by` (no heuristics),
 - honours lifecycle status on inbox records (superseded/withdrawn, set
   inside the JSON by `wiki supersede`/`withdraw` — never frontmatter):
   the page is filed with that status instead of looking new,
@@ -216,8 +224,11 @@ def _organize_locked(inbox: CaptureInbox, vocab: Vocabulary) -> OrganizeResult:
     registry.expire_overdue()
 
     # answers links from DECISION records only; resolved after the loop so a
-    # pass builds the link graph at most once (PR 7 review)
+    # pass builds the link graph at most once (PR 7 review). supersedes
+    # targets are collected the same way (organize v2).
     decision_answers: list[dict] = []
+    supersede_targets: list[tuple[str, str]] = []
+    filed: dict[str, str] = {}  # capture id -> page rel, this pass
 
     for path in inbox.pending():
         record, note = _load_record(path)
@@ -239,6 +250,7 @@ def _organize_locked(inbox: CaptureInbox, vocab: Vocabulary) -> OrganizeResult:
         entity_type = record["entity_type"]
         content = record["content"]
         links = record.get("links", [])
+        record_id = str(record.get("id") or path.stem)
 
         page_content = content
         if links:
@@ -247,11 +259,21 @@ def _organize_locked(inbox: CaptureInbox, vocab: Vocabulary) -> OrganizeResult:
             )
             page_content = f"{content}\n\n## Links\n\n{link_lines}\n"
 
+        # organize v2: the page is named by the capture id; the title's old
+        # slug keeps resolving through the alias map
         page_path = adapter.write_memory(
-            page_content, {"title": title, "category": entity_type}
+            page_content,
+            {"title": title, "category": entity_type, "filename": record_id},
         )
         rel = Path(page_path).relative_to(inbox.wiki_path).as_posix()
         page_file = inbox.wiki_path / rel
+        filed[record_id] = rel
+        from . import aliases as aliases_mod
+
+        aliases_mod.add_alias(
+            inbox.wiki_path, aliases_mod.slug_rel(entity_type, title), rel
+        )
+        _stamp_provenance(page_file, record, record_id)
         # lifecycle status travels with the record: a superseded/withdrawn
         # inbox record is filed with that status, never as new (issue #13)
         status = str(record.get("status", ""))
@@ -288,6 +310,11 @@ def _organize_locked(inbox: CaptureInbox, vocab: Vocabulary) -> OrganizeResult:
             for link in links
         ):
             decision_answers.extend(links)
+        # organize v2: supersedes links are applied after the pass filed
+        # everything (a target may be filed later in the same pass)
+        for link in links:
+            if isinstance(link, dict) and link.get("predicate") == "supersedes":
+                supersede_targets.append((rel, str(link.get("target", ""))))
         date = datetime.now().strftime("%Y-%m-%d")
         log_append(inbox.log_file, f"\n## [{date}] organize | {title} -> {rel}{log_note}")
         _move(path, processed_dir, path.name)
@@ -296,10 +323,21 @@ def _organize_locked(inbox: CaptureInbox, vocab: Vocabulary) -> OrganizeResult:
             index_page_file(index, page_file, inbox.wiki_path)
         result.organized.append((str(path), rel))
 
+    # post-pass: one graph build serves contradiction resolution and
+    # supersedes; then inbox: link targets on this pass's pages are
+    # rewritten to the filed page paths (both orders within the pass)
+    if decision_answers or supersede_targets:
+        from .graph import build_graph
+
+        g = build_graph(inbox.wiki_path)
+        if decision_answers:
+            _resolve_contradictions(g, decision_answers)
+        if supersede_targets:
+            _apply_supersedes(g, inbox.wiki_path, supersede_targets, filed)
+    for rel in filed.values():
+        _rewrite_inbox_links(inbox.wiki_path, rel, filed)
     # plan page sync: every registry plan's filed page mirrors the record
     # (status incl. the expiry sweep above, session, expiry) — idempotent
-    if decision_answers:
-        _resolve_contradictions(inbox.wiki_path, decision_answers)
     for rec in registry.all():
         try:
             from . import plans as plans_mod
@@ -327,20 +365,19 @@ def _domain_status(entity_type: str, record: dict) -> str | None:
     return None
 
 
-def _resolve_contradictions(wiki_path: Path, links: list[dict]) -> None:
+def _resolve_contradictions(g, links: list[dict]) -> None:
     """An owner DECISION that `answers` a contradiction resolves it (PR 7).
 
     Called at most once per organize pass, with every answers link the pass's
-    decisions carried, so the link graph is built at most once (4k-page wikis
-    cannot afford a rebuild per record). Only decisions reach here: an ack or
-    a handoff answering something is not a settlement. The audit also
+    decisions carried, on a graph built once for the whole pass (4k-page
+    wikis cannot afford a rebuild per record). Only decisions reach here: an
+    ack or a handoff answering something is not a settlement. The audit also
     resolves lazily at read time, so a page filed before its answering
     decision still reports correctly.
     """
-    from .graph import build_graph, resolve_ref
+    from .graph import resolve_ref
     from .lifecycle import apply_lifecycle_status, page_status
 
-    g = build_graph(wiki_path)
     for link in links or []:
         if not isinstance(link, dict) or link.get("predicate") != "answers":
             continue
@@ -356,6 +393,142 @@ def _resolve_contradictions(wiki_path: Path, links: list[dict]) -> None:
             f"\n## [{datetime.now().strftime('%Y-%m-%d')}] organize | "
             f"contradiction {ref} -> resolved (answers link)",
         )
+
+
+def _apply_supersedes(
+    g, wiki_path: Path, targets: list[tuple[str, str]], filed: dict
+) -> None:
+    """Apply `supersedes` links collected during the pass (organize v2).
+
+    The target — a capture id (`inbox:<id>`), an inbox:processed id, or a
+    page path — must resolve exactly; there are no heuristics. The target
+    page is stamped `status: superseded` + `superseded_by` (the superseding
+    page's path). An unresolvable target is logged, never fatal.
+    """
+    from .graph import resolve_ref
+    from .lifecycle import apply_lifecycle_status
+
+    now = datetime.now().strftime("%Y-%m-%d")
+    for src_rel, target in targets:
+        t = target.strip()
+        page_rel = None
+        if t.startswith("inbox:"):
+            page_rel = _page_for_id(wiki_path, t[len("inbox:"):], filed)
+        if page_rel is None:
+            ref = resolve_ref(g, t)
+            if ref and ref.startswith("wiki/"):
+                page_rel = ref
+        if not page_rel or not (wiki_path / page_rel).is_file():
+            log_append(
+                wiki_path / "log.md",
+                f"\n## [{now}] organize | supersedes target not found: {t} "
+                f"(from {src_rel})",
+            )
+            continue
+        apply_lifecycle_status(
+            wiki_path / page_rel, status="superseded", superseded_by=src_rel
+        )
+        log_append(
+            wiki_path / "log.md",
+            f"\n## [{now}] organize | superseded {page_rel} (by {src_rel})",
+        )
+
+
+_INBOX_WIKILINK_RE = re.compile(r"\[\[inbox:([^\]|]+)(?:\|[^\]]*)?\]\]")
+
+
+def _page_for_id(wiki_path: Path, rid: str, filed: dict | None = None) -> str | None:
+    """The filed page for a capture id, wiki-relative, or None.
+
+    Order: a page filed in the current pass, then the L5-era location
+    (`wiki/<entity_type>/<id>.md`, located via the processed record's
+    entity_type). Pre-v2 pages were slug-named and carry no id, so an old
+    record has no page to rewrite to - the link stays as written and the
+    graph still resolves it as an inbox node.
+    """
+    rid = rid.strip()
+    if rid.startswith("processed:"):
+        rid = rid[len("processed:"):]
+    if not rid:
+        return None
+    if filed and rid in filed:
+        return filed[rid]
+    proc = wiki_path / "inbox" / "processed" / f"{rid}.json"
+    if proc.is_file():
+        try:
+            et = str(json.loads(proc.read_text()).get("entity_type", "")).strip()
+        except (OSError, json.JSONDecodeError):
+            return None
+        if et and (wiki_path / "wiki" / et / f"{rid}.md").is_file():
+            return f"wiki/{et}/{rid}.md"
+    return None
+
+
+def _rewrite_inbox_links(wiki_path: Path, rel: str, filed: dict) -> None:
+    """Rewrite `[[inbox:<id>]]` targets on a filed page to page paths.
+
+    Runs after the whole pass filed, so both link orders resolve. Dead
+    targets (ids that never filed) stay as written.
+    """
+    page = wiki_path / rel
+    try:
+        text = page.read_text(encoding="utf-8")
+    except OSError:
+        return
+
+    def sub(m):
+        page_rel = _page_for_id(wiki_path, m.group(1), filed)
+        return f"[[{page_rel}]]" if page_rel else m.group(0)
+
+    new = _INBOX_WIKILINK_RE.sub(sub, text)
+    if new != text:
+        page.write_text(new, encoding="utf-8")
+
+
+def _compact_worktree(value) -> str:
+    """Worktree for page frontmatter: home-relative, or as-is when outside
+    $HOME (never an absolute home path)."""
+    p = str(value or "").strip()
+    if not p:
+        return ""
+    home = str(Path.home())
+    if p == home or p.startswith(home.rstrip("/") + os.sep):
+        return os.path.relpath(p, home)
+    return p
+
+
+def _stamp_provenance(page_file: Path, record: dict, record_id: str) -> None:
+    """Capture provenance onto the page frontmatter (organize v2).
+
+    capture_id and captured_at always; agent, session, plan, workspace,
+    worktree, branch and pane when the record's provenance carries them.
+    The worktree is stored home-relative (or as-is outside $HOME), never
+    as an absolute home path. Lifecycle status is left untouched.
+    """
+    from .lifecycle import _apply_status
+
+    extra = {"capture_id": record_id}
+    captured = str(record.get("created_at", "")).strip()
+    if captured:
+        extra["captured_at"] = captured
+    prov = record.get("provenance")
+    if isinstance(prov, dict):
+        def put(key: str, value) -> None:
+            v = str(value or "").strip()
+            if v:
+                extra[key] = v
+
+        put("agent", prov.get("agent"))
+        put("session", prov.get("session"))
+        put("plan", prov.get("plan_id"))
+        put("workspace", prov.get("workspace_label") or prov.get("workspace"))
+        put("worktree", _compact_worktree(prov.get("worktree")))
+        put("branch", prov.get("worktree_branch"))
+        put("pane", prov.get("pane"))
+    text = page_file.read_text(encoding="utf-8")
+    page_file.write_text(
+        _apply_status(text, keep_status=True, extra=extra), encoding="utf-8"
+    )
 
 
 def _file_plan_frontmatter(page_file: Path, registry: PlanRegistry, plan_meta: dict) -> None:

@@ -161,13 +161,18 @@ def test_cli_search_expand_subprocess(tmp_path, monkeypatch):
     ) == 0
     assert cli.main(["organize"]) == 0
 
+    # organize v2: the page is id-named; the slug lives in the alias map
+    aliases = json.loads((wiki / ".aliases.json").read_text())
+    cap_page = aliases["wiki/claim/cap-one.md"]
+    plan_page = next((wiki / "wiki" / "plan").glob("*.md")).relative_to(wiki).as_posix()
+
     cfg = tmp_path / "cfg"
     proc = _run_cli(wiki, cfg, "search", "zebra", "--expand", "1", "--json")
     assert proc.returncode == 0, proc.stderr
     payload = json.loads(proc.stdout)
-    row = next(r for r in payload["results"] if r["path"].endswith("cap-one.md"))
+    row = next(r for r in payload["results"] if r["path"].endswith(cap_page))
     assert any(
-        l["path"] == "wiki/plan/p-0001-ship-v2.md" and l["via"] == "part_of"
+        l["path"] == plan_page and l["via"] == "part_of"
         for l in row["links"]
     )
 

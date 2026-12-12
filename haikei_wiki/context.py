@@ -13,12 +13,24 @@ pane (see ACCEPTANCE.md, item 3):
 
 The context JSON carries no worktree field. Worktree provenance is resolved
 by calling `herdr worktree list --workspace <id>` through $HERDR_BIN_PATH
-and matching the entry whose open_workspace_id equals the workspace id.
+and matching first the entry whose path contains the cwd, then the entry
+open in the workspace.
+
+Plugin popups get the context JSON; agents running the CLI instead get
+HERDR_WORKSPACE_ID / HERDR_TAB_ID / HERDR_PANE_ID / HERDR_SESSION. When
+the context JSON lacks a field, parse_provenance falls back to those env
+vars (the JSON wins when both exist) and resolves the agent name from the
+pane id through `herdr agent list`. Outside herdr worktrees the worktree
+falls back to git (toplevel + branch of the cwd). Every lookup is
+best-effort with short timeouts: a capture must never fail or noticeably
+slow down because provenance could not be resolved.
 """
 
 import json
 import os
+import subprocess
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Optional
 
 
@@ -68,6 +80,31 @@ def load_context() -> dict:
     return data if isinstance(data, dict) else {}
 
 
+def _agent_for_pane(pane: Optional[str]) -> Optional[str]:
+    """Resolve the agent name for a pane id via `herdr agent list`.
+
+    Best-effort: returns None on any failure or timeout; falls back to the
+    agent kind (pi/claude/codex) when the pane has no name.
+    """
+    if not pane:
+        return None
+    try:
+        from .herdr import run
+
+        result = run(["agent", "list"], timeout=3.0)
+    except Exception:
+        return None
+    for entry in result.get("agents", []):
+        if entry.get("pane_id") != pane:
+            continue
+        name = str(entry.get("name") or "").strip()
+        if name:
+            return name
+        kind = str(entry.get("agent") or "").strip()
+        return kind or None
+    return None
+
+
 def parse_provenance(context: Optional[dict] = None) -> Provenance:
     if context is None:
         context = load_context()
@@ -76,33 +113,83 @@ def parse_provenance(context: Optional[dict] = None) -> Provenance:
         v = context.get(key)
         return str(v) if v is not None else None
 
+    def either(key: str, env: str) -> Optional[str]:
+        """Context JSON wins; the herdr agent env is the fallback."""
+        return s(key) or os.environ.get(env) or None
+
+    pane = either("focused_pane_id", "HERDR_PANE_ID")
     return Provenance(
-        agent=s("focused_pane_agent"),
-        workspace=s("workspace_id"),
+        agent=s("focused_pane_agent") or _agent_for_pane(pane),
+        workspace=either("workspace_id", "HERDR_WORKSPACE_ID"),
         workspace_label=s("workspace_label"),
         workspace_cwd=s("workspace_cwd"),
-        tab=s("tab_id"),
-        pane=s("focused_pane_id"),
+        tab=either("tab_id", "HERDR_TAB_ID"),
+        pane=pane,
         selected_text=s("selected_text"),
         session=os.environ.get("HERDR_SESSION") or None,
         raw=context,
     )
 
 
-def resolve_worktree(prov: Provenance) -> Provenance:
-    """Fill in worktree provenance via `herdr worktree list --workspace <id>`."""
-    if not prov.workspace:
-        return prov
+def _git_worktree(prov: Provenance, cwd: Path) -> None:
+    """Fill worktree/branch from git when no herdr worktree matches (best-effort)."""
     try:
-        from .herdr import run
-
-        result = run(["worktree", "list", "--workspace", prov.workspace])
+        top = subprocess.run(
+            ["git", "-C", str(cwd), "rev-parse", "--show-toplevel"],
+            capture_output=True, text=True, timeout=2.0,
+        )
+        if top.returncode != 0:
+            return
+        toplevel = top.stdout.strip()
+        if not toplevel:
+            return
+        prov.worktree = toplevel
+        prov.worktree_repo_root = toplevel
+        br = subprocess.run(
+            ["git", "-C", str(cwd), "branch", "--show-current"],
+            capture_output=True, text=True, timeout=2.0,
+        )
+        prov.worktree_branch = br.stdout.strip() or None
     except Exception:
-        return prov
-    for wt in result.get("worktrees", []):
-        if wt.get("open_workspace_id") == prov.workspace:
-            prov.worktree = wt.get("path")
-            prov.worktree_branch = wt.get("branch")
-            prov.worktree_repo_root = (result.get("source") or {}).get("repo_root")
+        return
+
+
+def resolve_worktree(prov: Provenance, cwd: Optional[Path] = None) -> Provenance:
+    """Fill in worktree provenance.
+
+    Preference order: the herdr worktree holding the cwd (where the capture
+    actually happened), then the worktree open in the workspace (the old
+    popup behaviour), then git (toplevel + branch of the cwd) for captures
+    outside herdr worktrees. Best-effort throughout.
+    """
+    cwd = Path(cwd) if cwd else Path.cwd()
+    worktrees: list = []
+    source: dict = {}
+    if prov.workspace:
+        try:
+            from .herdr import run
+
+            result = run(["worktree", "list", "--workspace", prov.workspace], timeout=3.0)
+            worktrees = result.get("worktrees", []) or []
+            source = result.get("source") or {}
+        except Exception:
+            worktrees = []
+
+    def adopt(wt: dict) -> None:
+        prov.worktree = wt.get("path")
+        prov.worktree_branch = wt.get("branch")
+        prov.worktree_repo_root = source.get("repo_root")
+
+    for wt in worktrees:
+        p = wt.get("path")
+        if p and (cwd == Path(p) or cwd.is_relative_to(Path(p))):
+            adopt(wt)
             break
+    if prov.worktree is None:
+        for wt in worktrees:
+            if wt.get("open_workspace_id") == prov.workspace:
+                adopt(wt)
+                break
+    if prov.worktree is None:
+        _git_worktree(prov, cwd)
     return prov
