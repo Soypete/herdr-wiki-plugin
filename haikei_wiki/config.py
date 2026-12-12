@@ -15,25 +15,31 @@ Follows the workers_config.py pattern: absent file = today's behavior.
 Mode semantics:
 
 - **on-capture** — after each capture, when pending records reach
-  `min_pending`, the CLI spawns a detached `wiki organize --daemon` pass.
+  `min_pending`, the CLI spawns a detached `wiki organize --daemon` pass
+  (both `bin/wiki capture` and the `bin/wiki_capture.py` capture popup).
   The single-writer lock (`organizer._Lock`) keeps exactly one writer; a
   lock collision inside the detached pass is a logged skip, not a failure.
-- **interval** — captures never trigger organize; the cadence belongs to a
-  scheduler. macOS launchd: a LaunchAgent calling
-  `python3 -m haikei_wiki organize --daemon` every `interval`
-  (`StartInterval` = the interval in seconds). Any scheduler that can run
-  the same command on a wall clock works; `wiki organize --daemon
-  --interval <seconds>` also loops in-process. A `[[startup]]` manifest
-  hook (herdr plugin manifest) can run the same command when the plugin
-  host boots.
+  In this mode `wiki organize --daemon` without `--interval` stays a
+  ONE-SHOT pass — the launchd LaunchAgent use (StartInterval = the
+  cadence in seconds).
+- **interval** — captures never trigger organize; the cadence belongs to
+  the daemon: `wiki organize --daemon` WITHOUT `--interval` loops at
+  `[organize] interval` (schedule it with launchd KeepAlive/RunAtLoad or
+  any supervisor, NOT StartInterval — StartInterval would stack loops).
+  `--interval <seconds>` still overrides for one-shot or explicit-loop
+  use. A `[[startup]]` manifest hook (herdr plugin manifest) can run the
+  same command when the plugin host boots.
 
-Durations are `<n><unit>` with unit s/m/h/d (`15m`, `1h`, `7d`).
+Durations reuse plan_registry.parse_duration: `<n><unit>` with unit
+m/h/d/w (`90m`, `12h`, `7d`, `2w`). One parser, one set of units — a
+`default_ttl` (or `interval`) accepted here is accepted by plan start.
 """
 
-import re
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
+
+from .plan_registry import PlanError, parse_duration
 
 
 class ConfigError(ValueError):
@@ -66,21 +72,23 @@ def config_path() -> Path:
     return config_dir() / "wiki.toml"
 
 
-_DURATION_RE = re.compile(r"\s*(\d+)\s*([smhd]?)\s*")
-_UNIT_SECONDS = {"": 1, "s": 1, "m": 60, "h": 3600, "d": 86400}
+_UNIT_LABEL = "use 90m, 12h, 7d or 2w"
 
 
 def duration_seconds(text: str, what: str = "duration") -> int:
-    """Parse a `<n><unit>` duration ('15m', '2h', '45s', '7d') into seconds."""
-    m = _DURATION_RE.fullmatch(str(text))
-    if not m:
-        raise ConfigError(
-            f"{what} must look like '15m', '2h', '45s' or '7d', got {text!r}"
-        )
-    n = int(m.group(1))
-    if n <= 0:
-        raise ConfigError(f"{what} must be positive, got {text!r}")
-    return n * _UNIT_SECONDS[m.group(2)]
+    """Seconds for a plan_registry duration ('90m', '12h', '7d', '2w').
+
+    Wraps plan_registry.parse_duration so there is ONE duration language:
+    anything this config accepts, `wiki plan start --ttl` accepts too.
+    """
+    try:
+        td = parse_duration(str(text))
+    except PlanError as e:
+        raise ConfigError(f"{what}: {e}") from e
+    secs = int(td.total_seconds())
+    if secs <= 0:
+        raise ConfigError(f"{what} must be positive ({_UNIT_LABEL}), got {text!r}")
+    return secs
 
 
 def load_config(path: Path | None = None) -> WikiConfig:
@@ -104,7 +112,11 @@ def load_config(path: Path | None = None) -> WikiConfig:
         raise ConfigError("organize.min_pending must be a non-negative int")
     interval = str(org_tbl.get("interval", "15m"))
     duration_seconds(interval, "organize.interval")
-    auto = bool(org_tbl.get("auto", False))
+    auto = org_tbl.get("auto", False)
+    if not isinstance(auto, bool):
+        raise ConfigError(
+            f"organize.auto must be a TOML boolean (true or false), got {auto!r}"
+        )
 
     plans_tbl = data.get("plans") or {}
     default_ttl = str(plans_tbl.get("default_ttl", "7d"))

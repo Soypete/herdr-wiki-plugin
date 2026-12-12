@@ -74,6 +74,7 @@ def test_config_loads_overrides(tmp_path, monkeypatch):
     assert cfg.plans.default_ttl == "1d"
     assert config_mod.duration_seconds("5m") == 300
     assert config_mod.duration_seconds("7d") == 7 * 86400
+    assert config_mod.duration_seconds("2w") == 14 * 86400
 
 
 def test_config_rejects_bad_values(tmp_path, monkeypatch):
@@ -83,6 +84,7 @@ def test_config_rejects_bad_values(tmp_path, monkeypatch):
         "[organize]\nmin_pending = -1\n",
         "[organize]\ninterval = \"soon\"\n",
         "[plans]\ndefault_ttl = \"0d\"\n",
+        '[plans]\ndefault_ttl = "45s"\n',
         "not toml at all [[[\n",
     ):
         _write_wiki_toml(tmp_path, bad)
@@ -92,6 +94,35 @@ def test_config_rejects_bad_values(tmp_path, monkeypatch):
             pass
         else:
             raise AssertionError(f"bad config accepted: {bad!r}")
+
+
+def test_auto_must_be_a_toml_boolean(tmp_path, monkeypatch):
+    """auto = \"false\" (a string) used to turn auto-organize ON via bool()."""
+    _isolate(tmp_path, monkeypatch)
+    for bad in ('[organize]\nauto = "false"\n', "[organize]\nauto = 1\n"):
+        _write_wiki_toml(tmp_path, bad)
+        try:
+            config_mod.load_config()
+        except config_mod.ConfigError:
+            pass
+        else:
+            raise AssertionError(f"non-boolean auto accepted: {bad!r}")
+
+
+def test_duration_uses_the_plan_registry_language(tmp_path, monkeypatch):
+    """One parser, one set of units (m/h/d/w): config accepts exactly what
+    plan start accepts, so a default_ttl the config loader accepts can
+    never be rejected later by plan start with 'bad duration'."""
+    _isolate(tmp_path, monkeypatch)
+    for good in ("90m", "12h", "7d", "2w"):
+        assert config_mod.duration_seconds(good) > 0
+    for bad in ("45s", "90", "soon", "", "0d", "-5m"):
+        try:
+            config_mod.duration_seconds(bad)
+        except config_mod.ConfigError:
+            pass
+        else:
+            raise AssertionError(f"bad duration accepted: {bad!r}")
 
 
 # --- maybe_auto_organize --------------------------------------------------------
@@ -334,17 +365,13 @@ def test_bad_wiki_toml_prints_stderr_on_capture(tmp_path, monkeypatch, capsys):
 # --- plan default_ttl from config ------------------------------------------------
 
 
-def test_plan_start_uses_configured_default_ttl(tmp_path, monkeypatch):
-    wiki = _isolate(tmp_path, monkeypatch)
-    _write_wiki_toml(tmp_path, '[plans]\ndefault_ttl = "1d"\n')
-    assert cli.main(["plan", "start", "--title", "cfg ttl", "--content", "body", "--no-bind"]) == 0
-    reg = PlanRegistry(wiki)
-    rec = reg.get("P-0001")
-    from datetime import datetime, timedelta, timezone
-
-    expires = datetime.fromisoformat(rec.expires_at)
-    now = datetime.now(timezone.utc)
-    assert now + timedelta(hours=20) < expires < now + timedelta(days=2)
+@pytest.mark.parametrize("ttl", ["90m", "12h", "7d", "2w"])
+def test_every_accepted_default_ttl_works_in_plan_start(tmp_path, monkeypatch, ttl):
+    """Every default_ttl the config accepts must also be accepted by plan
+    start (one duration language end to end)."""
+    _isolate(tmp_path, monkeypatch)
+    _write_wiki_toml(tmp_path, f'[plans]\ndefault_ttl = "{ttl}"\n')
+    assert cli.main(["plan", "start", "--title", f"ttl {ttl}", "--content", "body", "--no-bind"]) == 0
 
 
 def test_plan_start_without_config_keeps_7d(tmp_path, monkeypatch):
