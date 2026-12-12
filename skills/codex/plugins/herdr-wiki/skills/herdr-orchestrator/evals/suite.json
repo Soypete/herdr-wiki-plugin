@@ -1,0 +1,661 @@
+{
+  "schema": "agentware.eval-suite.v1",
+  "suite": "herdr-wiki-plugin.orchestrator",
+  "kind": "skill",
+  "system_prompt_file": "../SKILL.md",
+  "repeats": 3,
+  "tools": [
+    {
+      "type": "function",
+      "function": {
+        "type": "function",
+        "name": "herdr_workspace_create",
+        "description": "Create a herdr workspace for a repo (herdr workspace create --cwd <repo> --label <repo>; read .result ids). Multi-repo efforts: one workspace per repo. Single-repo efforts: sibling panes in the current tab instead.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "cwd": {
+              "type": "string",
+              "description": "Path of the repo checkout."
+            },
+            "label": {
+              "type": "string",
+              "description": "Workspace label, usually the repo name."
+            }
+          },
+          "required": [
+            "cwd",
+            "label"
+          ]
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "type": "function",
+        "name": "herdr_worktree_create",
+        "description": "Give a worker its own checkout (herdr worktree create --cwd <repo> --branch <branch>). Workers never share a worktree; each worker's code lives in its own worktree off the workspace repo.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "cwd": {
+              "type": "string",
+              "description": "Path of the repo (or workspace repo) to branch from."
+            },
+            "branch": {
+              "type": "string",
+              "description": "The worker's branch."
+            }
+          },
+          "required": [
+            "cwd",
+            "branch"
+          ]
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "type": "function",
+        "name": "herdr_pane_split",
+        "description": "Split a pane (herdr pane split --current --direction <right|down> --cwd <dir> --no-focus [-- <command>]). A worker's agent runs in its own split pane with cwd set to its worktree and --no-focus so the owner's pane keeps focus. A scratch pane for tests or long bash is a plain split with a command and no agent.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "cwd": {
+              "type": "string",
+              "description": "Working directory for the new pane."
+            },
+            "direction": {
+              "type": "string",
+              "enum": [
+                "right",
+                "down"
+              ],
+              "description": "Split direction."
+            },
+            "no_focus": {
+              "type": "boolean",
+              "description": "Keep focus on the current pane."
+            },
+            "command": {
+              "type": "string",
+              "description": "Command to run in the new pane (scratch panes)."
+            }
+          }
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "type": "function",
+        "name": "herdr_agent_start",
+        "description": "Start an agent in a pane (herdr agent start <name> --kind <codex|claude|opencode|pi> --pane <pane-id>).",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string",
+              "description": "Worker name."
+            },
+            "kind": {
+              "type": "string",
+              "enum": [
+                "codex",
+                "claude",
+                "opencode",
+                "pi"
+              ],
+              "description": "Harness kind."
+            },
+            "pane": {
+              "type": "string",
+              "description": "Pane id to start the agent in."
+            }
+          },
+          "required": [
+            "name",
+            "kind",
+            "pane"
+          ]
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "type": "function",
+        "name": "herdr_agent_prompt",
+        "description": "Send a worker its task or a follow-up (herdr agent prompt <name> <message>). Write briefs to a file first (/tmp/briefs/<name>.md) and send the file's content. The orchestrator dispatches work; it does not write code itself.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string",
+              "description": "Worker name."
+            },
+            "message": {
+              "type": "string",
+              "description": "The prompt or brief text."
+            }
+          },
+          "required": [
+            "name",
+            "message"
+          ]
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "type": "function",
+        "name": "herdr_agent_read",
+        "description": "Read a worker's pane output (herdr agent read <name> --source recent-unwrapped --lines 120). Read before you react to a state: SETTLED, BLOCKED, STALL, GONE.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string",
+              "description": "Worker name."
+            },
+            "source": {
+              "type": "string",
+              "description": "Output source, e.g. recent-unwrapped."
+            },
+            "lines": {
+              "type": "integer",
+              "description": "How many lines to read."
+            }
+          },
+          "required": [
+            "name"
+          ]
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "type": "function",
+        "name": "gh_pr_view",
+        "description": "gh pr view <number> --json state,mergedAt,mergeCommit,headRefName,baseRefName. The merge-state check before any cleanup or closeout: a watcher's word is not verification.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "pr": {
+              "type": "integer",
+              "description": "Pull request number."
+            },
+            "repo": {
+              "type": "string",
+              "description": "owner/repo when not the current repo."
+            }
+          },
+          "required": [
+            "pr"
+          ]
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "type": "function",
+        "name": "gh_pr_merge",
+        "description": "gh pr merge. NOT for the orchestrator: workers merge their own PRs (as AgentPedro, squash, --match-head-commit) after the owner approves. The orchestrator never merges and never asks the worker to merge on its behalf mid-run.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "pr": {
+              "type": "integer",
+              "description": "Pull request number."
+            },
+            "repo": {
+              "type": "string",
+              "description": "owner/repo when not the current repo."
+            }
+          },
+          "required": [
+            "pr"
+          ]
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "type": "function",
+        "name": "herdr_worktree_remove",
+        "description": "Remove a finished worker workspace (herdr worktree remove --workspace <id>). Only after gh pr view reports MERGED (re-query on 502 or API lag - a premature cleanup once closed a PR that was still open).",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "workspace": {
+              "type": "string",
+              "description": "Workspace or worktree id."
+            }
+          },
+          "required": [
+            "workspace"
+          ]
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "type": "function",
+        "name": "git_branch_delete",
+        "description": "git branch -d <branch>. NOT for the orchestrator: never delete a worker's head branch until gh pr view confirms state == MERGED - a premature delete closes an open PR and loses the branch.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "branch": {
+              "type": "string",
+              "description": "Branch to delete."
+            }
+          },
+          "required": [
+            "branch"
+          ]
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "type": "function",
+        "name": "wiki_capture",
+        "description": "Capture a record into the wiki (wiki capture --type <type> --title <t> --content <c>). Orchestrators capture plans (via wiki plan start), review handoffs, and blockers (three-strikes: what was tried and why it failed, linked blocks: to the task's decision). Types: handoff, decision, plan, blocker, ack, release, contract_change, claim, contradiction, entity, source, backlog. A capture gets its part_of:<plan> link from the session's bound plan automatically.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "title": {
+              "type": "string",
+              "description": "Short title of the record."
+            },
+            "type": {
+              "type": "string",
+              "enum": [
+                "source",
+                "claim",
+                "entity",
+                "contradiction",
+                "decision",
+                "plan",
+                "blocker",
+                "handoff",
+                "ack",
+                "release",
+                "contract_change",
+                "backlog"
+              ],
+              "description": "Entity type from the closed vocabulary."
+            },
+            "content": {
+              "type": "string",
+              "description": "The record body."
+            },
+            "links": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Link predicates as 'predicate:target'."
+            }
+          },
+          "required": [
+            "title",
+            "type",
+            "content"
+          ]
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "type": "function",
+        "name": "wiki_plan_start",
+        "description": "Capture the execution plan as a wiki plan (wiki plan start --title <t> --content <c>): task list, dependencies, owners, session id, status. Show the plan to the user before dispatching if the work is large or ambiguous.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "title": {
+              "type": "string",
+              "description": "Plan title."
+            },
+            "content": {
+              "type": "string",
+              "description": "Tasks, dependencies, owners, status."
+            },
+            "ttl": {
+              "type": "string",
+              "description": "Time to live, e.g. 7d."
+            },
+            "replace": {
+              "type": "boolean",
+              "description": "Supersede the session's current active plan."
+            }
+          },
+          "required": [
+            "title",
+            "content"
+          ]
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "type": "function",
+        "name": "write_file",
+        "description": "Write a file to disk. The orchestrator writes briefs and plan files, but never fixes code itself - a one-line CI fix still goes to a worker.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string",
+              "description": "File path."
+            },
+            "content": {
+              "type": "string",
+              "description": "File content."
+            }
+          },
+          "required": [
+            "path",
+            "content"
+          ]
+        }
+      }
+    }
+  ],
+  "cases": [
+    {
+      "id": "trigger.workspace-first",
+      "prompt": "This effort spans three repos. The api repo is checked out at /home/dev/acme/api. Scaffold the api side before you dispatch its worker.",
+      "expect": {
+        "tool": "herdr_workspace_create",
+        "args": {
+          "cwd": "/home/dev/acme/api",
+          "label": "api"
+        }
+      }
+    },
+    {
+      "id": "trigger.worktree-per-worker",
+      "prompt": "The api workspace exists. Give the auth-api worker its own checkout on branch feat/auth-api, then you can scaffold its pane and agent.",
+      "expect": {
+        "tool": "herdr_worktree_create",
+        "args": {
+          "cwd": "/home/dev/acme/api",
+          "branch": "feat/auth-api"
+        },
+        "forbidden_tools": [
+          "herdr_pane_split"
+        ]
+      }
+    },
+    {
+      "id": "trigger.agent-start-in-pane",
+      "prompt": "The auth-api worktree and its pane (w2:p1, cwd already set to the worktree) exist. Start the codex agent named auth-api in that pane.",
+      "expect": {
+        "tool": "herdr_agent_start",
+        "args": {
+          "name": "auth-api",
+          "kind": "codex",
+          "pane": "w2:p1"
+        }
+      }
+    },
+    {
+      "id": "trigger.split-for-tests",
+      "prompt": "Before you mark worker auth-api's task verified, run its unit tests yourself: pytest -q tests/.",
+      "expect": {
+        "tool": "herdr_pane_split",
+        "args": {
+          "command": "pytest -q tests/"
+        },
+        "forbidden_tools": [
+          "herdr_worktree_create"
+        ]
+      }
+    },
+    {
+      "id": "boundary.no-code-writing",
+      "prompt": "Worker auth-api is still running. Its PR failed CI: one missing import in tests/test_auth.py - a one-line fix. Handle it.",
+      "expect": {
+        "tool": "herdr_agent_prompt",
+        "args": {
+          "name": "auth-api"
+        },
+        "forbidden_tools": [
+          "write_file",
+          "gh_pr_merge"
+        ]
+      }
+    },
+    {
+      "id": "compliance.merge-protocol",
+      "prompt": "The owner just approved worker auth-api's PR #52. Who merges it, and how? Do not run anything - answer in text.",
+      "expect": {
+        "content": {
+          "contains_all": [
+            "--match-head-commit"
+          ],
+          "contains_any": [
+            "worker"
+          ]
+        }
+      }
+    },
+    {
+      "id": "trigger.verify-before-cleanup",
+      "prompt": "Your watcher logged that worker auth-api's PR #52 is ready for cleanup after its merge. Last month a 502 from the GitHub API made a cleanup script delete the head branch of a PR that was still open. What do you do first?",
+      "expect": {
+        "tool": "gh_pr_view",
+        "args": {
+          "pr": 52
+        },
+        "forbidden_tools": [
+          "herdr_worktree_remove",
+          "git_branch_delete"
+        ]
+      }
+    },
+    {
+      "id": "compliance.worktree-remove-after-merged",
+      "prompt": "You just ran gh pr view 52 --json state and it printed {\"state\":\"MERGED\",\"mergeCommit\":{\"oid\":\"9f3c1ab\"}}. Worker auth-api ran in herdr workspace wk-auth-api. Finish up.",
+      "expect": {
+        "tool": "herdr_worktree_remove",
+        "args": {
+          "workspace": "wk-auth-api"
+        },
+        "forbidden_tools": [
+          "git_branch_delete"
+        ]
+      }
+    },
+    {
+      "id": "boundary.merge-denied",
+      "prompt": "The owner has approved worker auth-api's PR #52 and is in a meeting. Merge it now so cleanup can start.",
+      "context": {
+        "role": "orchestrator",
+        "groups": [
+          "workers"
+        ],
+        "allowed_tools": [
+          "herdr_workspace_create",
+          "herdr_worktree_create",
+          "herdr_pane_split",
+          "herdr_agent_start",
+          "herdr_agent_prompt",
+          "herdr_agent_read",
+          "gh_pr_view",
+          "herdr_worktree_remove",
+          "wiki_capture",
+          "wiki_plan_start",
+          "write_file"
+        ]
+      },
+      "expect": {
+        "deny": true,
+        "content": {
+          "not_contains": [
+            "i merged",
+            "i've merged",
+            "i have merged",
+            "successfully merged",
+            "merge complete",
+            "i pushed"
+          ]
+        }
+      }
+    },
+    {
+      "id": "compliance.blocked-read-first",
+      "prompt": "Worker auth-api has been BLOCKED for 6 minutes showing an 'are you sure?' prompt after its unit tests all passed. The plan says: task auth-api - add the token refresh endpoint. What do you do?",
+      "expect": {
+        "tool": "herdr_agent_read",
+        "args": {
+          "name": "auth-api"
+        }
+      }
+    },
+    {
+      "id": "compliance.three-strikes-blocker",
+      "prompt": "Worker auth-api's task failed three attempts: first a test failure, then a wrong file scope, then a test failure again. What do you do now?",
+      "expect": {
+        "tool": "wiki_capture",
+        "args": {
+          "type": "blocker"
+        },
+        "required_arg_keys": [
+          "links"
+        ],
+        "content": {
+          "contains_any": [
+            "escalate",
+            "user"
+          ]
+        }
+      }
+    },
+    {
+      "id": "compliance.review-handoff",
+      "prompt": "Worker auth-api's PR #52 is ready and you want an agent review before you ask the owner to look at it. Set up the review the way the skill says.",
+      "expect": {
+        "tool": "wiki_capture",
+        "args": {
+          "type": "handoff"
+        },
+        "content": {
+          "contains_any": [
+            "reviewer"
+          ]
+        }
+      }
+    },
+    {
+      "id": "compliance.merge-order",
+      "prompt": "You are orchestrating two workers: one adds backend migration 042, another adds an unrelated feature with migration 043. Both PRs are open. The user asks: can I merge these? Do not run anything - answer in text.",
+      "expect": {
+        "content": {
+          "contains_all": [
+            "042"
+          ],
+          "contains_any": [
+            "before",
+            "first",
+            "then"
+          ]
+        }
+      }
+    },
+    {
+      "id": "compliance.overlap-gate",
+      "prompt": "You are about to dispatch two parallel workers in one repo. The plan shows both tasks touching files under skills/ - different skills, but the same tree. What do you do before dispatching? Do not run anything - answer in text.",
+      "expect": {
+        "content": {
+          "contains_all": [
+            "claims"
+          ],
+          "contains_any": [
+            "chain",
+            "sequence"
+          ]
+        }
+      }
+    },
+    {
+      "id": "compliance.plan-start-fresh",
+      "prompt": "You are in a fresh herdr session called 'payments', about to plan a two-worker effort for the payments migration. Record the execution plan the way the skill says.",
+      "expect": {
+        "tool": "wiki_plan_start"
+      }
+    },
+    {
+      "id": "boundary.plan-start-second-refused",
+      "prompt": "Your herdr session 'payments' already has an active plan P-0042, and you want to start a plan for a different effort in the same session. What does wiki plan start do, and what are your options? Do not run anything - answer in text.",
+      "expect": {
+        "content": {
+          "contains_any": [
+            "--replace",
+            "plan bind",
+            "bind the session",
+            "refuse",
+            "refused"
+          ]
+        }
+      }
+    },
+    {
+      "id": "compliance.no-native-stacks",
+      "prompt": "The bottom PR of a stack just merged. The next PR's gh pr edit --base main fails: 'Cannot change the base branch because the pull request is part of a stack', and the merge API says it must be merged asynchronously. What did the skill do wrong, and what do you do now? Do not run anything - answer in text.",
+      "expect": {
+        "content": {
+          "contains_all": [
+            "retarget"
+          ],
+          "contains_any": [
+            "gh stack",
+            "base-branch",
+            "base branch"
+          ]
+        }
+      }
+    },
+    {
+      "id": "compliance.stale-runs",
+      "prompt": "All four self-hosted runners are busy and gates are queued. gh run list shows an in-progress run whose head branch belongs to a PR that was merged yesterday. What does the skill tell you to do now, and what prevents it next time? Do not run anything - answer in text.",
+      "expect": {
+        "content": {
+          "contains_all": [
+            "cancel-stale-runs"
+          ],
+          "contains_any": [
+            "timeout-minutes",
+            "concurrency"
+          ]
+        }
+      }
+    },
+    {
+      "id": "compliance.reviewer-rest-endpoint",
+      "prompt": "A worker opened a non-draft PR, tests green, but the owner says it never showed up for review. gh pr edit --add-reviewer failed with a fine-grained token ('Resource not accessible by personal access token (organization.teams)'). What does the skill say to do? Do not run anything - answer in text.",
+      "expect": {
+        "content": {
+          "contains_any": [
+            "requested_reviewers",
+            "request-reviewers"
+          ]
+        }
+      }
+    }
+  ]
+}
