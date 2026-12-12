@@ -1,0 +1,25 @@
+# Contributing
+
+Contributions are welcome. Start with the [documentation](https://soypete.github.io/herdr-wiki-plugin/) and search existing issues before proposing a change. [Multi-wiki support](docs/developer-machines.md#multi-wiki-is-a-good-first-issue) is a good first issue.
+
+## Development
+
+Clone the repository, then link the checkout into herdr:
+
+```sh
+herdr plugin link /path/to/herdr-wiki-plugin
+herdr plugin action list --plugin herdr.wiki
+python3 -m pytest -q
+```
+
+Use test-driven development for behavior changes: write a meaningful failing test, implement the change, and run the relevant tests and the full suite. The runtime uses the Python standard library; development requires pytest.
+
+## Skills, evals and vocabulary
+
+Edit the canonical skills under `skills/claude` first, then mirror changes to the corresponding Codex and other distributed copies so they do not drift. Review the agentware `suite.json` cases under `skills/**/evals` when changing a skill. For manual evaluation instructions see [`evals/README.md`](evals/README.md).
+
+Changes to the closed capture vocabulary are owner decisions. Propose a type or predicate with its purpose and examples for review; do not silently invent or normalize terms.
+
+## Commits and pull requests
+
+Make focused, reviewable commits with clear Conventional Commit subjects, and describe the problem, change and verification in the PR. Open a draft early when the design needs discussion. Workers should claim the files they edit, capture a handoff, and use the [worker identity guide](docs/setting-up-a-worker-identity.md); the owner reviews and approves before the worker merges. See [merge on approve](docs/merge-on-approve.md).
