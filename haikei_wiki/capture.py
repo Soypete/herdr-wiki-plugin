@@ -44,9 +44,12 @@ class Capture:
     created_at: str = field(
         default_factory=lambda: datetime.now().isoformat(timespec="seconds")
     )
+    # Extra top-level record fields (e.g. a plan capture's `plan` metadata).
+    extra: dict = field(default_factory=dict)
 
     def to_record(self) -> dict:
         return {
+            **self.extra,
             "id": self.id,
             "title": self.title,
             "entity_type": self.entity_type,

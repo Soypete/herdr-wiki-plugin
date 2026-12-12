@@ -20,6 +20,7 @@ Usage:
 
 import argparse
 import json
+import os
 import re
 import sys
 from datetime import datetime, timezone
@@ -47,6 +48,7 @@ from .lifecycle import (
 )
 from . import daemon as daemon_mod
 from . import plans as plans_mod
+from .plan_registry import DEFAULT_TTL, PlanError, PlanRegistry, is_plan_id
 from .organizer import OrganizerError, organize
 from .search_index import get_index, parse_since
 from .show import ShowError, show
@@ -443,21 +445,58 @@ def _inbox(as_json: bool) -> int:
     return 0
 
 
-def _capture(args) -> int:
-    prov = resolve_worktree(parse_provenance())
+def _attach_plan(capture: Capture, vocab, plan_id: str | None) -> None:
+    """Record the plan in provenance and add a `part_of` link (deduped).
+
+    An installed vocabulary without `part_of` keeps the provenance but skips
+    the link, so captures are never rejected because of plan tracing.
+    """
+    if not plan_id:
+        return
+    capture.provenance.plan_id = plan_id
+    link = {"predicate": "part_of", "target": plan_id}
+    if link in capture.links:
+        return
+    if "part_of" not in vocab.link_predicates:
+        print(
+            "wiki: installed vocabulary has no `part_of` predicate; plan recorded "
+            "in provenance only. Run `wiki migrate vocabulary` to add it.",
+            file=sys.stderr,
+        )
+        return
+    capture.links.append(link)
+
+
+def _parse_links(specs) -> list[dict]:
     links = []
-    for spec in args.link or []:
+    for spec in specs or []:
         predicate, _, target = spec.partition(":")
         links.append({"predicate": predicate.strip(), "target": target.strip()})
+    return links
+
+
+def _capture(args) -> int:
+    prov = resolve_worktree(parse_provenance())
     capture = Capture(
         title=args.title,
         entity_type=args.type,
         content=args.content,
-        links=links,
+        links=_parse_links(args.link),
         provenance=prov,
     )
     try:
-        path = CaptureInbox(wiki_root()).write(capture, load_vocabulary())
+        vocab = load_vocabulary()
+        resolution = PlanRegistry(wiki_root()).resolve(
+            explicit=getattr(args, "plan", None), no_plan=getattr(args, "no_plan", False)
+        )
+    except PlanError as e:
+        print(f"REJECTED: {e}", file=sys.stderr)
+        return 2
+    if resolution.warning:
+        print(resolution.warning, file=sys.stderr)
+    _attach_plan(capture, vocab, resolution.plan_id)
+    try:
+        path = CaptureInbox(wiki_root()).write(capture, vocab)
     except VocabularyViolation as e:
         print(f"REJECTED: {e}", file=sys.stderr)
         return 2
@@ -564,23 +603,138 @@ def _migrate_worker_capacity(args) -> int:
     raise AssertionError("unreachable")
 
 
-def _plan(args) -> int:
-    if args.plan_cmd == "status":
-        rows = plans_mod.takeover(wiki_root())
-        if not rows:
-            print("no active or interrupted plans")
-            return 0
-        for r in rows:
-            tag = r["status"]
-            if r["status"] == "interrupted" and r["interrupt_reason"]:
-                tag += f" ({r['interrupt_reason']})"
-            print(f"{r['page']}  {tag}")
-            for t in r["open_tasks"]:
-                print(f"  [ ] {t}")
+_PLAN_USAGE = (
+    "usage: wiki plan start|status|show|bind|unbind|extend|"
+    "active|complete|interrupt|archive [<plan id or page>]"
+)
+
+
+def _plan_start(args) -> int:
+    if not args.title or not args.content:
+        print("plan start: --title and --content are required", file=sys.stderr)
+        return 2
+    session = args.session or os.environ.get("HERDR_SESSION", "")
+    bind = not args.no_bind
+    if bind and not session:
+        print(
+            "plan start: no herdr session to bind; run inside herdr, pass "
+            "--session NAME, or pass --no-bind",
+            file=sys.stderr,
+        )
+        return 2
+    reg = PlanRegistry(wiki_root())
+    vocab = load_vocabulary()
+    if "plan" not in vocab.entity_types:
+        print("plan start: vocabulary lacks the `plan` type; run `wiki migrate vocabulary`", file=sys.stderr)
+        return 2
+    try:
+        rec, replaced = reg.start(args.title, session=session, ttl=args.ttl or DEFAULT_TTL, replace=args.replace, bind=bind)
+    except PlanError as e:
+        print(f"plan start: {e}", file=sys.stderr)
+        return 2
+    prov = resolve_worktree(parse_provenance())
+    prov.session = session or prov.session
+    prov.plan_id = rec.plan_id
+    links = _parse_links(args.link)
+    if replaced and "supersedes" in vocab.link_predicates:
+        links.append({"predicate": "supersedes", "target": replaced})
+    capture = Capture(
+        title=f"{rec.plan_id} {args.title}",
+        entity_type="plan",
+        content=args.content,
+        links=links,
+        provenance=prov,
+        extra={"plan": {"plan_id": rec.plan_id, "session": rec.session, "expires_at": rec.expires_at}},
+    )
+    try:
+        path = CaptureInbox(wiki_root()).write(capture, vocab)
+    except VocabularyViolation as e:
+        print(f"plan start: {e}", file=sys.stderr)
+        return 2
+    rec.capture_id = capture.id
+    reg._write(rec)
+    note = f" (supersedes {replaced})" if replaced else ""
+    where = f"bound to session {session!r}" if bind else "not bound to a session"
+    print(f"{rec.plan_id}: {args.title}{note}; {where}; expires {rec.expires_at}")
+    print(str(path))
+    return 0
+
+
+def _plan_show(args) -> int:
+    reg = PlanRegistry(wiki_root())
+    rec = reg.get(args.page or "")
+    if rec is None:
+        print(f"plan show: no such plan: {args.page}", file=sys.stderr)
+        return 2
+    records = plans_mod.records_for_plan(wiki_root(), rec.plan_id)
+    if args.json:
+        from dataclasses import asdict
+
+        plan = asdict(rec)
+        plan["effective_status"] = rec.effective_status()
+        print(json.dumps({"plan": plan, "records": records}, indent=2))
         return 0
-    action = args.plan_cmd
+    print(f"{rec.plan_id}  {rec.effective_status()}  session={rec.session or '-'}  expires={rec.expires_at}")
+    print(f"  {rec.title}")
+    if rec.superseded_by:
+        print(f"  superseded by {rec.superseded_by}")
+    for r in records:
+        print(f"  {r['entity_type']:<16} {r['ref']}  {r['title']}")
+    if not records:
+        print("  (no captures linked part_of this plan yet)")
+    return 0
+
+
+def _plan_status() -> int:
+    rows = plans_mod.takeover(wiki_root())
+    if not rows:
+        print("no active, interrupted or expired plans")
+        return 0
+    for r in rows:
+        tag = r["status"]
+        if r["status"] == "interrupted" and r["interrupt_reason"]:
+            tag += f" ({r['interrupt_reason']})"
+        name = r.get("plan_id") or r["page"]
+        extra = ""
+        if r.get("plan_id"):
+            extra = f"  session={r.get('session') or '-'}  expires={r.get('expires_at')}  {r.get('title', '')}"
+        print(f"{name}  {tag}{extra}")
+        for t in r["open_tasks"]:
+            print(f"  [ ] {t}")
+    return 0
+
+
+def _plan(args) -> int:
+    reg = PlanRegistry(wiki_root())
+    cmd = args.plan_cmd
+    session = getattr(args, "session", None) or os.environ.get("HERDR_SESSION", "")
+    try:
+        if cmd == "start":
+            return _plan_start(args)
+        if cmd == "status":
+            return _plan_status()
+        if cmd == "show":
+            return _plan_show(args)
+        if cmd == "bind":
+            previous = reg.bind(session, args.page or "")
+            moved = f" (was {previous})" if previous and previous != args.page else ""
+            print(f"session {session!r} -> {args.page}{moved}")
+            return 0
+        if cmd == "unbind":
+            previous = reg.unbind(session)
+            print(f"session {session!r} unbound" + (f" from {previous}" if previous else " (no binding)"))
+            return 0
+        if cmd == "extend":
+            rec = reg.extend(args.page or "", args.by or "3d")
+            plans_mod.sync_page_status(wiki_root(), rec)
+            print(f"{rec.plan_id}: {rec.status}, expires {rec.expires_at}")
+            return 0
+    except PlanError as e:
+        print(f"plan {cmd}: {e}", file=sys.stderr)
+        return 2
+    action = cmd
     if action is None:
-        print("usage: wiki plan status|active|complete|interrupt|archive <page>", file=sys.stderr)
+        print(_PLAN_USAGE, file=sys.stderr)
         return 2
     # The CLI verbs are not the lifecycle states: map each verb to the state
     # plans.set_status() validates against (active, completed, interrupted,
@@ -591,6 +745,18 @@ def _plan(args) -> int:
         "interrupt": plans_mod.INTERRUPTED,
         "archive": plans_mod.ARCHIVED,
     }
+    if is_plan_id(args.page or ""):
+        status = verb_to_state.get(action, action)
+        try:
+            rec = reg.set_status(args.page, status, reason=getattr(args, "reason", None))
+        except PlanError as e:
+            print(f"plan {action}: {e}", file=sys.stderr)
+            return 2
+        plans_mod.sync_page_status(wiki_root(), rec)
+        # the title, not the id: the caller just typed the id, and output is
+        # grepped as a whole (the status listing is checked separately)
+        print(f"{rec.title}: status={status}")
+        return 0
     if action not in ("status",):
         status = verb_to_state.get(action, action)
         try:
@@ -875,6 +1041,8 @@ def main(argv=None) -> int:
     p_cap.add_argument("--type", required=True, dest="type")
     p_cap.add_argument("--content", required=True)
     p_cap.add_argument("--link", action="append", help="predicate:target (repeatable)")
+    p_cap.add_argument("--plan", default=None, help="link this capture part_of a plan id (overrides WIKI_PLAN and the session binding)")
+    p_cap.add_argument("--no-plan", action="store_true", help="do not link this capture to any plan")
 
     p_organize = sub.add_parser(
         "organize", help="reconcile the inbox into the wiki"
@@ -905,10 +1073,30 @@ def main(argv=None) -> int:
     p_vocab.add_argument("--starter", action="store_true", help="export the shipped starter, not the installed vocabulary")
     p_vocab.add_argument("--json", action="store_true")
 
-    p_plan = sub.add_parser("plan", help="session plan lifecycle (active/completed/interrupted/archived)")
-    p_plan.add_argument("plan_cmd", nargs="?", default=None, choices=["status", "active", "complete", "interrupt", "archive"])
-    p_plan.add_argument("page", nargs="?", default=None, help="plan page (name under wiki/plan/)")
+    p_plan = sub.add_parser(
+        "plan",
+        help="plans: start/bind to a herdr session, status, show, expiry and lifecycle",
+    )
+    p_plan.add_argument(
+        "plan_cmd",
+        nargs="?",
+        default=None,
+        choices=[
+            "start", "status", "show", "bind", "unbind", "extend",
+            "active", "complete", "interrupt", "archive",
+        ],
+    )
+    p_plan.add_argument("page", nargs="?", default=None, help="plan id (P-0042) or legacy plan page name")
     p_plan.add_argument("--reason", default=None, help="interrupt reason")
+    p_plan.add_argument("--title", default=None, help="start: plan title")
+    p_plan.add_argument("--content", default=None, help="start: plan body (tasks as `- [ ] ...`)")
+    p_plan.add_argument("--link", action="append", help="start: extra predicate:target links")
+    p_plan.add_argument("--ttl", default=None, help="start: time to live (default from wiki.toml, else 7d)")
+    p_plan.add_argument("--replace", action="store_true", help="start: supersede the session's active plan")
+    p_plan.add_argument("--session", default=None, help="herdr session to bind (default $HERDR_SESSION)")
+    p_plan.add_argument("--no-bind", action="store_true", help="start: create the plan without a session binding")
+    p_plan.add_argument("--by", default=None, help="extend: how much longer (e.g. 3d)")
+    p_plan.add_argument("--json", action="store_true", help="show: structured output")
 
 
     p_audit = sub.add_parser(
