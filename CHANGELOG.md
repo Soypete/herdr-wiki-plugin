@@ -14,8 +14,10 @@
   coordination graph. `wiki search --expand N` adds the nodes within N
   link-hops of each hit (`via <predicate>`), `--type`/`--status` filter by
   entity type and lifecycle status (unstamped inbox records report
-  `pending`), and `--plan P-0001` keeps only records filed under that plan
-  (works on pending inbox records too, without organize). `wiki audit`
+  `pending`; unstamped plan pages count as `active`, the same rule
+  `wiki plan status` applies), and `--plan P-0001` keeps only records
+  filed under that plan (works on pending inbox records too, without
+  organize). `wiki audit`
   gained two checks: `expired_plans` (past-TTL plans with open tasks) and
   `handoffs_without_plan` (advisory; handoffs with no `part_of` link).
 
