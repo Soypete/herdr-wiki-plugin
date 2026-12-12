@@ -49,6 +49,7 @@ from . import daemon as daemon_mod
 from . import graph as graph_mod
 from . import plans as plans_mod
 from .plan_registry import DEFAULT_TTL, PlanError, PlanRegistry, is_plan_id
+from . import organizer as organizer_mod
 from .organizer import OrganizerError, organize
 from .search_index import get_index, parse_since
 from .show import ShowError, show
@@ -629,6 +630,7 @@ def _capture(args) -> int:
         print(f"REJECTED: {e}", file=sys.stderr)
         return 2
     print(str(path))
+    organizer_mod.maybe_auto_organize(wiki_root())
     return 0
 
 
@@ -737,6 +739,17 @@ _PLAN_USAGE = (
 )
 
 
+def _plan_default_ttl() -> str:
+    """[plans] default_ttl from wiki.toml, else the built-in 7d."""
+    from . import config as config_mod
+
+    try:
+        return config_mod.load_config().plans.default_ttl
+    except config_mod.ConfigError as e:
+        print(f"plan start: ignoring bad wiki.toml ({e}); using {DEFAULT_TTL}", file=sys.stderr)
+        return DEFAULT_TTL
+
+
 def _plan_start(args) -> int:
     if not args.title or not args.content:
         print("plan start: --title and --content are required", file=sys.stderr)
@@ -755,8 +768,9 @@ def _plan_start(args) -> int:
     if "plan" not in vocab.entity_types:
         print("plan start: vocabulary lacks the `plan` type; run `wiki migrate vocabulary`", file=sys.stderr)
         return 2
+    ttl = args.ttl or _plan_default_ttl()
     try:
-        rec, replaced = reg.start(args.title, session=session, ttl=args.ttl or DEFAULT_TTL, replace=args.replace, bind=bind)
+        rec, replaced = reg.start(args.title, session=session, ttl=ttl, replace=args.replace, bind=bind)
     except PlanError as e:
         print(f"plan start: {e}", file=sys.stderr)
         return 2

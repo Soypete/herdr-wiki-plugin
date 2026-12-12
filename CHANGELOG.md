@@ -4,6 +4,23 @@
 
 ### Added
 
+- **Optional auto-organize (PR 3).** `$HERDR_PLUGIN_CONFIG_DIR/wiki.toml`
+  (loader follows worker-capacity.toml; absent file = today's behavior)
+  configures `[organize] auto` (default false), `mode`
+  (`on-capture` | `interval`), `min_pending` (default 5) and `interval`
+  (default `15m`), plus `[plans] default_ttl` (default `7d`), which
+  `wiki plan start` uses when `--ttl` is omitted. In `on-capture` mode a
+  capture that brings pending records to `min_pending` spawns one
+  detached `wiki organize --daemon` pass; the single-writer lock turns a
+  collision into a logged skip, never a failure. `interval` mode leaves
+  captures alone - a launchd LaunchAgent (or any scheduler) runs
+  `python3 -m haikei_wiki organize --daemon` every `interval`; a
+  `[[startup]]` plugin-manifest hook can run the same command at boot.
+  Tests never touch the real plugin state dir: an autouse fixture points
+  `HERDR_PLUGIN_STATE_DIR` at tmp_path, so parallel pytest runs no longer
+  contend on the machine-wide organize lock (a flaky daemon test failed
+  ~1 run in 2 with 3 parallel runs).
+
 - **Graph search (PR 2).** `haikei_wiki/graph.py` builds a typed link graph
   over the wiki (pages + inbox/processed records), with wikilink and
   predicate edges, cycle-safe BFS and inbox/P-NNNN/stem ref resolution.

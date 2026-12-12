@@ -1,0 +1,229 @@
+"""Optional auto-organize (PR 3): wiki.toml config, threshold-triggered
+detached organize after a capture, plan default_ttl from config.
+
+The loader follows workers_config.py: absent file = today's behavior
+(no auto-organize, 7d plan TTL). Lock contention is a silent skip - the
+detached child runs `wiki organize --daemon`, whose single-writer lock
+turns contention into a logged skip (exit 0).
+"""
+
+import json
+from pathlib import Path
+
+import haikei_wiki.cli as cli
+from haikei_wiki import config as config_mod
+from haikei_wiki import organizer
+from haikei_wiki.plan_registry import PlanRegistry
+
+ROOT = Path(__file__).resolve().parent.parent
+STARTER = ROOT / "haikei_wiki" / "starter_tbox.toml"
+
+
+def _isolate(tmp_path: Path, monkeypatch) -> Path:
+    wiki = tmp_path / "wiki"
+    wiki.mkdir()
+    (wiki / "log.md").write_text("# Wiki Log\n")
+    cfg = tmp_path / "cfg"
+    cfg.mkdir()
+    (cfg / "tbox.toml").write_text(STARTER.read_text())
+    monkeypatch.setenv("WIKI_PATH", str(wiki))
+    monkeypatch.setenv("HERDR_PLUGIN_CONFIG_DIR", str(cfg))
+    return wiki
+
+
+def _write_wiki_toml(tmp_path: Path, text: str) -> None:
+    (tmp_path / "cfg" / "wiki.toml").write_text(text)
+
+
+def _pending(wiki: Path) -> int:
+    return len(list((wiki / "inbox").glob("*.json")))
+
+
+# --- config loader ------------------------------------------------------------
+
+
+def test_config_defaults_when_file_absent(tmp_path, monkeypatch):
+    _isolate(tmp_path, monkeypatch)
+    cfg = config_mod.load_config()
+    assert cfg.source is None
+    assert cfg.organize.auto is False
+    assert cfg.organize.mode == "on-capture"
+    assert cfg.organize.min_pending == 5
+    assert cfg.organize.interval == "15m"
+    assert cfg.plans.default_ttl == "7d"
+
+
+def test_config_loads_overrides(tmp_path, monkeypatch):
+    _isolate(tmp_path, monkeypatch)
+    _write_wiki_toml(
+        tmp_path,
+        '[organize]\nauto = true\nmode = "interval"\nmin_pending = 2\ninterval = "5m"\n\n[plans]\ndefault_ttl = "1d"\n',
+    )
+    cfg = config_mod.load_config()
+    assert cfg.source is not None
+    assert cfg.organize.auto is True
+    assert cfg.organize.mode == "interval"
+    assert cfg.organize.min_pending == 2
+    assert cfg.organize.interval == "5m"
+    assert cfg.plans.default_ttl == "1d"
+    assert config_mod.duration_seconds("5m") == 300
+    assert config_mod.duration_seconds("7d") == 7 * 86400
+
+
+def test_config_rejects_bad_values(tmp_path, monkeypatch):
+    _isolate(tmp_path, monkeypatch)
+    for bad in (
+        '[organize]\nmode = "sometimes"\n',
+        "[organize]\nmin_pending = -1\n",
+        "[organize]\ninterval = \"soon\"\n",
+        "[plans]\ndefault_ttl = \"0d\"\n",
+        "not toml at all [[[\n",
+    ):
+        _write_wiki_toml(tmp_path, bad)
+        try:
+            config_mod.load_config()
+        except config_mod.ConfigError:
+            pass
+        else:
+            raise AssertionError(f"bad config accepted: {bad!r}")
+
+
+# --- maybe_auto_organize --------------------------------------------------------
+
+
+def _spawn_recorder():
+    calls = []
+
+    def spawn():
+        calls.append(True)
+
+    return spawn, calls
+
+
+def test_auto_flag_off_does_nothing(tmp_path, monkeypatch):
+    wiki = _isolate(tmp_path, monkeypatch)
+    _write_wiki_toml(tmp_path, "[organize]\nauto = false\nmin_pending = 0\n")
+    for i in range(9):
+        (wiki / "inbox").mkdir(exist_ok=True)
+        (wiki / "inbox" / f"rec-{i}.json").write_text(
+            json.dumps({"id": f"rec-{i}", "title": "t", "entity_type": "claim", "content": "c"})
+        )
+    spawn, calls = _spawn_recorder()
+    organizer.maybe_auto_organize(wiki, spawn=spawn)
+    assert calls == []
+
+
+def test_threshold_not_met_does_nothing(tmp_path, monkeypatch):
+    wiki = _isolate(tmp_path, monkeypatch)
+    _write_wiki_toml(tmp_path, "[organize]\nauto = true\nmin_pending = 5\n")
+    for i in range(2):
+        (wiki / "inbox").mkdir(exist_ok=True)
+        (wiki / "inbox" / f"rec-{i}.json").write_text(
+            json.dumps({"id": f"rec-{i}", "title": "t", "entity_type": "claim", "content": "c"})
+        )
+    spawn, calls = _spawn_recorder()
+    organizer.maybe_auto_organize(wiki, spawn=spawn)
+    assert calls == []
+
+
+def test_threshold_met_spawns_detached_run(tmp_path, monkeypatch):
+    wiki = _isolate(tmp_path, monkeypatch)
+    _write_wiki_toml(tmp_path, "[organize]\nauto = true\nmode = \"on-capture\"\nmin_pending = 2\n")
+    for i in range(2):
+        (wiki / "inbox").mkdir(exist_ok=True)
+        (wiki / "inbox" / f"rec-{i}.json").write_text(
+            json.dumps({"id": f"rec-{i}", "title": "t", "entity_type": "claim", "content": "c"})
+        )
+    spawn, calls = _spawn_recorder()
+    organizer.maybe_auto_organize(wiki, spawn=spawn)
+    assert calls == [True]
+
+
+def test_interval_mode_leaves_captures_alone(tmp_path, monkeypatch):
+    wiki = _isolate(tmp_path, monkeypatch)
+    _write_wiki_toml(
+        tmp_path, "[organize]\nauto = true\nmode = \"interval\"\nmin_pending = 0\n"
+    )
+    (wiki / "inbox").mkdir()
+    (wiki / "inbox" / "rec-0.json").write_text(
+        json.dumps({"id": "rec-0", "title": "t", "entity_type": "claim", "content": "c"})
+    )
+    spawn, calls = _spawn_recorder()
+    organizer.maybe_auto_organize(wiki, spawn=spawn)
+    assert calls == []
+
+
+def test_spawn_failure_never_fails_the_capture(tmp_path, monkeypatch):
+    wiki = _isolate(tmp_path, monkeypatch)
+    _write_wiki_toml(tmp_path, "[organize]\nauto = true\nmin_pending = 0\n")
+    (wiki / "inbox").mkdir()
+    (wiki / "inbox" / "rec-0.json").write_text(
+        json.dumps({"id": "rec-0", "title": "t", "entity_type": "claim", "content": "c"})
+    )
+
+    def boom():
+        raise OSError("no python, no problem")
+
+    organizer.maybe_auto_organize(wiki, spawn=boom)  # must not raise
+
+
+def test_capture_triggers_auto_organize_end_to_end(tmp_path, monkeypatch):
+    wiki = _isolate(tmp_path, monkeypatch)
+    _write_wiki_toml(tmp_path, "[organize]\nauto = true\nmin_pending = 1\n")
+    calls = []
+    monkeypatch.setattr(organizer, "_spawn_detached_organize", lambda: calls.append(True))
+    assert cli.main(["capture", "--title", "t", "--type", "claim", "--content", "c"]) == 0
+    assert calls == [True]
+    assert _pending(wiki) == 1
+
+
+def test_capture_without_config_does_not_spawn(tmp_path, monkeypatch):
+    wiki = _isolate(tmp_path, monkeypatch)
+    calls = []
+    monkeypatch.setattr(organizer, "_spawn_detached_organize", lambda: calls.append(True))
+    assert cli.main(["capture", "--title", "t", "--type", "claim", "--content", "c"]) == 0
+    assert calls == []
+
+
+# --- plan default_ttl from config ------------------------------------------------
+
+
+def test_plan_start_uses_configured_default_ttl(tmp_path, monkeypatch):
+    wiki = _isolate(tmp_path, monkeypatch)
+    _write_wiki_toml(tmp_path, '[plans]\ndefault_ttl = "1d"\n')
+    assert cli.main(["plan", "start", "--title", "cfg ttl", "--content", "body", "--no-bind"]) == 0
+    reg = PlanRegistry(wiki)
+    rec = reg.get("P-0001")
+    from datetime import datetime, timedelta, timezone
+
+    expires = datetime.fromisoformat(rec.expires_at)
+    now = datetime.now(timezone.utc)
+    assert now + timedelta(hours=20) < expires < now + timedelta(days=2)
+
+
+def test_plan_start_without_config_keeps_7d(tmp_path, monkeypatch):
+    wiki = _isolate(tmp_path, monkeypatch)
+    assert cli.main(["plan", "start", "--title", "std ttl", "--content", "body", "--no-bind"]) == 0
+    reg = PlanRegistry(wiki)
+    rec = reg.get("P-0001")
+    from datetime import datetime, timedelta, timezone
+
+    expires = datetime.fromisoformat(rec.expires_at)
+    now = datetime.now(timezone.utc)
+    assert now + timedelta(days=6) < expires < now + timedelta(days=8)
+
+
+# --- tests never touch the real state dir ---------------------------------------
+
+
+def test_state_dir_is_isolated_to_tmp(tmp_path):
+    """The autouse conftest fixture keeps every test off the real state dir.
+
+    daemon.run_once()/organizer.organize() default their lock to
+    state_dir()/organize.lock; parallel pytest runs used to contend on the
+    machine-wide lock (test_daemon_skips_cleanly_when_lock_held failed
+    ~1 run in 2 with 3 parallel runs).
+    """
+    from haikei_wiki.organizer import state_dir
+
+    assert state_dir() == tmp_path / "plugin-state"
