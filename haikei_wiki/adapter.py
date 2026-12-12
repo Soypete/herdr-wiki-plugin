@@ -354,12 +354,35 @@ class LLMWikiAdapter:
         return None
 
     def explain_path(self, query_or_id: str) -> PathExplanation:
-        """Explain how wiki navigation arrived at result."""
+        """Explain how wiki navigation arrives at a result.
+
+        Walks the link graph BACKWARD from the target: the shortest inbound
+        path from a coordination-category page (claim, decision, blocker,
+        handoff, ...) names the steps an agent would follow to land here.
+        Zero hops means nothing links to the target — an orphan worth
+        linking from the coordination graph.
+        """
+        from . import graph as graph_mod
+        from .audit import COORDINATION_CATEGORIES
+
+        try:
+            g = graph_mod.build_graph(self.wiki.wiki_path)
+            ref = graph_mod.resolve_ref(g, query_or_id)
+        except Exception:
+            ref = None
+        if ref is None:
+            return PathExplanation(
+                query=query_or_id, steps=[], total_hops=0, confidence=0.0
+            )
+        steps = graph_mod.inbound_path(
+            g, ref, coordination=COORDINATION_CATEGORIES, max_hops=2
+        )
+        hops = len(steps)
         return PathExplanation(
             query=query_or_id,
-            steps=[],
-            total_hops=0,
-            confidence=0.0,
+            steps=steps,
+            total_hops=hops,
+            confidence=round(1.0 - 0.25 * hops, 2) if hops else 0.0,
         )
 
     def write_memory(
