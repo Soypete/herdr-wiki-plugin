@@ -34,8 +34,10 @@ from .lifecycle import (
     LIFECYCLE_STATES,
     WITHDRAWN,
     SUPERSEDED,
+    _apply_status,
     apply_lifecycle_status,
 )
+from .plan_registry import PlanRegistry
 from .search_index import (
     get_index,
     index_inbox_file,
@@ -133,6 +135,11 @@ def _organize_locked(inbox: CaptureInbox, vocab: Vocabulary) -> OrganizeResult:
     # index hook: anything moved out of the pending inbox leaves the index
     index = get_index(inbox.wiki_path)
 
+    # plan expiry sweep: overdue active plans become expired in the registry
+    # and their filed pages are synced below (plan provenance, PR 1)
+    registry = PlanRegistry(inbox.wiki_path)
+    registry.expire_overdue()
+
     for path in inbox.pending():
         record, note = _load_record(path)
         if record is None:
@@ -179,6 +186,12 @@ def _organize_locked(inbox: CaptureInbox, vocab: Vocabulary) -> OrganizeResult:
             log_note = f" ({status})"
         else:
             log_note = ""
+        # plan provenance: a plan capture files its registry identity onto the
+        # page (plan_id/session/expires_at/status) so supersede and audit can
+        # find it without the registry (plan provenance, PR 1)
+        plan_meta = record.get("plan") or {}
+        if entity_type == "plan" and plan_meta.get("plan_id"):
+            _file_plan_frontmatter(page_file, registry, plan_meta)
         date = datetime.now().strftime("%Y-%m-%d")
         log_append(inbox.log_file, f"\n## [{date}] organize | {title} -> {rel}{log_note}")
         _move(path, processed_dir, path.name)
@@ -186,7 +199,50 @@ def _organize_locked(inbox: CaptureInbox, vocab: Vocabulary) -> OrganizeResult:
             index.remove(f"inbox:{path.stem}")
             index_page_file(index, page_file, inbox.wiki_path)
         result.organized.append((str(path), rel))
+
+    # plan page sync: every registry plan's filed page mirrors the record
+    # (status incl. the expiry sweep above, session, expiry) — idempotent
+    for rec in registry.all():
+        try:
+            from . import plans as plans_mod
+
+            plans_mod.sync_page_status(inbox.wiki_path, rec)
+        except OSError:
+            continue
     return result
+
+
+def _file_plan_frontmatter(page_file: Path, registry: PlanRegistry, plan_meta: dict) -> None:
+    """Write plan provenance frontmatter onto a freshly filed plan page.
+
+    The registry record is authoritative when it exists (its effective
+    status already includes lazy expiry); otherwise fall back to the
+    capture's `plan` metadata with status active.
+    """
+    rec = registry.get(str(plan_meta.get("plan_id", "")))
+    if rec is not None:
+        status, session, expires = (
+            rec.effective_status(),
+            rec.session,
+            rec.expires_at,
+        )
+    else:
+        status = ACTIVE
+        session = str(plan_meta.get("session", ""))
+        expires = str(plan_meta.get("expires_at", ""))
+    text = page_file.read_text(encoding="utf-8")
+    page_file.write_text(
+        _apply_status(
+            text,
+            status=status,
+            extra={
+                "plan_id": str(plan_meta.get("plan_id", "")),
+                "session": session,
+                "expires_at": expires,
+            },
+        ),
+        encoding="utf-8",
+    )
 
 
 _FM_PATCH_RE = re.compile(r"^---\s*\n(.*?)\n---\s*\n?", re.S)
