@@ -136,7 +136,10 @@ def test_organize_files_plan_page_with_id_and_sweeps_expiry(tmp_path, monkeypatc
     monkeypatch.setenv("HERDR_PLUGIN_STATE_DIR", str(tmp_path / "state"))
     cli.main(["plan", "start", "--title", "ship v2", "--content", "- [ ] a", "--ttl", "7d"])
     organize(wiki)
-    page = wiki / "wiki" / "plan" / "p-0001-ship-v2.md"
+    # organize v2 (PR 8): the filed page is named by the capture id
+    plan_pages = list((wiki / "wiki" / "plan").glob("*.md"))
+    assert len(plan_pages) == 1
+    page = plan_pages[0]
     fields, _, _ = parse_frontmatter(page.read_text())
     assert fields["plan_id"] == "P-0001"
     assert fields["session"] == "v2"

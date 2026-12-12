@@ -1159,6 +1159,7 @@ def _check_handoffs_without_plan(wiki_path: Path, pages) -> list:
             continue
         if re.search(r"part_of\s*:\s*\[\[", text):
             continue
+        title = str(_frontmatter(text).get("title", "") or page.stem)
         findings.append(
             Finding(
                 page=_rel(wiki_path, page),
@@ -1166,8 +1167,8 @@ def _check_handoffs_without_plan(wiki_path: Path, pages) -> list:
                 check="handoffs_without_plan",
                 confidence=CONF_JUDGMENT,
                 evidence=(
-                    "no part_of plan link; capture handoffs with --plan "
-                    "or bind the session"
+                    f"'{title}' has no part_of plan link; capture handoffs "
+                    "with --plan or bind the session"
                 ),
             )
         )
@@ -1193,6 +1194,7 @@ def _check_handoffs_without_plan(wiki_path: Path, pages) -> list:
                     check="handoffs_without_plan",
                     confidence=CONF_JUDGMENT,
                     evidence=(
+                        f"'{record.get('title', '') or record_path.stem}' has "
                         "no part_of plan link; capture handoffs with --plan "
                         "or bind the session"
                     ),
@@ -1323,16 +1325,19 @@ def _check_open_contradictions(wiki_path, pages):
         if page.parent.name != "contradiction":
             continue
         rel = _rel(wiki_path, page)
-        status = str(_frontmatter(page.read_text()).get("status", "")).strip() or "open"
+        text = page.read_text()
+        fm = _frontmatter(text)
+        status = str(fm.get("status", "")).strip() or "open"
         if status == "resolved" or _contradiction_answered(targets, rel):
             continue
+        title = str(fm.get("title", "") or page.stem)
         findings.append(
             Finding(
                 rel,
                 "contradiction",
                 "open_contradiction",
                 CONF_JUDGMENT,
-                "contradiction still open; resolve it with a decision that "
+                f"'{title}' is still open; resolve it with a decision that "
                 "links answers:<this page>",
             )
         )
@@ -1396,6 +1401,47 @@ def _check_misclassification(wiki_path, pages, vocab):
     return findings
 
 
+def _check_malformed_records(wiki_path: Path) -> list:
+    """Quarantine-preview for inbox records (organize v2).
+
+    Organize moves malformed records to inbox/rejected/; the audit reports
+    them in place first, so a pass never has to run to see the damage.
+    Two kinds of malformed: unreadable JSON, and links that are not
+    predicate/target objects (bare strings from an older capture).
+    """
+    findings = []
+    inbox_dir = wiki_path / "inbox"
+    if not inbox_dir.is_dir():
+        return findings
+    for path in sorted(inbox_dir.glob("*.json")):
+        try:
+            record = json.loads(path.read_text())
+        except (json.JSONDecodeError, OSError) as e:
+            findings.append(
+                Finding(
+                    f"inbox:{path.stem}",
+                    "coordination",
+                    "malformed_inbox_record",
+                    CONF_LIKELY,
+                    f"record is unreadable: invalid JSON ({e.__class__.__name__})",
+                )
+            )
+            continue
+        for i, link in enumerate(record.get("links", []) or []):
+            if not isinstance(link, dict):
+                findings.append(
+                    Finding(
+                        f"inbox:{path.stem}",
+                        "coordination",
+                        "malformed_inbox_record",
+                        CONF_LIKELY,
+                        f"links[{i}] is not an object: {link!r} "
+                        "(predicate/target dict expected; re-capture)",
+                    )
+                )
+    return findings
+
+
 def run_audit(
     wiki_path,
     repos=None,
@@ -1427,6 +1473,7 @@ def run_audit(
     findings += _check_expired_plans(wiki_path)
     findings += _check_handoffs_without_plan(wiki_path, pages)
     findings += _check_stale_open_backlog(wiki_path, pages, stale_days, now)
+    findings += _check_malformed_records(wiki_path)
     findings += _check_open_contradictions(wiki_path, pages)
     try:
         from .vocabulary import load_vocabulary

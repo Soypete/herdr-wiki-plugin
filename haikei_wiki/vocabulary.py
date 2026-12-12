@@ -185,6 +185,16 @@ class Vocabulary:
             )
         self.check_entity_type(entity_type)
         for link in links or []:
+            if not isinstance(link, dict):
+                # Real-data case (PR 8): an old capture recorded links as
+                # bare strings. Such a record is malformed - rejected at
+                # capture time, quarantined by organize (inbox/rejected/)
+                # instead of crashing the pass.
+                raise VocabularyViolation(
+                    f"link is not an object (got {type(link).__name__}): "
+                    f"{link!r}; links must be {{predicate, target}} dicts - "
+                    "re-capture with structured links"
+                )
             predicate = link.get("predicate", "")
             if not predicate:
                 raise VocabularyViolation(
@@ -574,21 +584,25 @@ def _remove_entity_string_line(text: str, name: str) -> str:
 
 def migrate_vocabulary_text(
     text: str, live: Vocabulary, starter: Vocabulary, *, definitions: bool = False
-) -> tuple[str, list[str]]:
+) -> tuple[str, list[str], list[tuple[str, str, str]]]:
     """Append starter terms the installed vocabulary lacks. Append-only.
 
     Never rewrites or removes an existing line by default: custom types,
     custom descriptions and custom axioms are kept. New types arrive in the
     starter's form (rich table when the starter carries classification
-    metadata). Returns (new_text, changes).
+    metadata). Returns (new_text, changes, replacements).
 
     `definitions=True` is the explicit opt-in to take the starter's
     classification for types the install still has as a bare string: their
-    string line is replaced by the starter's rich table. Types the user
-    already has in rich form are never touched, whatever their wording.
+    string line is replaced by the starter's rich table - which REPLACES
+    the user's one-line description. `replacements` lists that as
+    (type, old_description, new_description) so the caller can say so
+    plainly and show the old text. Types the user already has in rich form
+    are never touched, whatever their wording.
     """
     d = diff_vocabulary(live, starter)
     changes: list[str] = []
+    replacements: list[tuple[str, str, str]] = []
     string_types = [t for t in d["missing_types"] if not _type_is_rich(starter.type_defs.get(t))]
     rich_types = [t for t in d["missing_types"] if _type_is_rich(starter.type_defs.get(t))]
     pred_lines = [
@@ -626,10 +640,13 @@ def migrate_vocabulary_text(
             if not _type_is_rich(live.type_defs.get(t))
         ]
         for t in take:
+            old_desc = live.descriptions.get(t, "")
+            new_desc = starter.descriptions.get(t, "")
             text = _remove_entity_string_line(text, t)
             tail.append("")
             tail.extend(_entity_type_table(starter.type_defs[t]))
             changes.append(f"definition for {t} (was a plain string)")
+            replacements.append((t, old_desc, new_desc))
     if tail:
         text = text.rstrip("\n") + "\n\n# --- added by `wiki migrate vocabulary` ---\n" + "\n".join(tail) + "\n"
-    return text, changes
+    return text, changes, replacements
