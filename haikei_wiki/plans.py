@@ -41,7 +41,7 @@ def _plan_dir(wiki_path: Path) -> Path:
     return Path(wiki_path) / "wiki" / "plan"
 
 
-def _plan_fields_status(fields: dict) -> str:
+def plan_fields_status(fields: dict) -> str:
     """Lifecycle status from plan-page frontmatter; an unstamped plan is active.
 
     Pre-lifecycle plan pages (written before statuses existed) carry no
@@ -59,7 +59,7 @@ def plan_page_status(page: Path) -> str:
         )
     except (OSError, ValueError):
         return ACTIVE
-    return _plan_fields_status(fields)
+    return plan_fields_status(fields)
 
 
 def plan_category_pages(wiki_path: Path) -> list[Path]:
@@ -272,7 +272,7 @@ def takeover(wiki_path: Path) -> list[dict]:
             )
         except (OSError, ValueError):
             continue
-        status = _plan_fields_status(fields)
+        status = plan_fields_status(fields)
         if status not in now_alive:
             continue
         out.append(
