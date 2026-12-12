@@ -1,8 +1,8 @@
 # Wiki command guide
 
-Every `wiki` command with examples. The installed `wiki --help` is the syntax
-authority: if a flag here is missing from `--help`, the installed version
-predates it — use what `--help` shows and note it once.
+Every `wiki` command with examples, checked against the real CLI
+(`./bin/wiki <cmd> --help`). The installed `wiki --help` is the syntax
+authority: if a flag here is missing from `--help`, use what `--help` shows.
 
 One wiki per machine: the plugin is built for developer machines, each with its
 own local wiki. Multi-wiki support (several wikis, or one shared backend) is a
@@ -16,6 +16,8 @@ wiki search "migration" --type decision        # filter by record type
 wiki search "skills" --since 7d                # only recent records (24h, 7d, or a date)
 wiki search "kei-cli" --repo Soypete/kei-cli   # only records mentioning a repo
 wiki search "refresh tokens" --expand 1        # add linked neighbours of hits, marked via:<predicate>
+wiki search "handoff" --status active          # filter by lifecycle status (active, expired, superseded, withdrawn)
+wiki search "token rotation" --plan P-0042     # only records part_of this plan
 wiki search "auth" --no-inbox --json           # settled pages only; structured output for parsing
 wiki show wiki/decision/token-rotation.md      # full page (path as printed by search)
 wiki show inbox:20261211T165527782418-78751200 # full pending inbox record
@@ -30,13 +32,14 @@ tool. An empty search result is valid — record the query in your handoff.
 
 ```bash
 wiki graph wiki/decision/token-rotation.md --depth 2   # what this page connects to: supersedes, part_of, blocks, answers
+wiki graph inbox:20261211T165527782418-78751200        # inbox:<id> works as a graph root too
 wiki graph <page> --json                               # structured edges for parsing
 ```
 
-`--expand N` on `search` and `wiki graph` walk wikilinks and capture links with
-predicates included. If your installed `wiki` has no `graph` subcommand or no
-`--expand`, the plugin predates them — say so once and fall back to `wiki show`
-plus reading the `links:` frontmatter of each hit.
+`--expand N` on `search` adds linked neighbours of each hit, marked
+`via:<predicate>`; `wiki graph <page>` walks links from one page (default depth
+2). Both accept `inbox:<id>` refs. The installed `wiki --help` is the syntax
+authority.
 
 ## Capture (the only way to write)
 
@@ -97,6 +100,14 @@ wiki plan unbind                                       # drop the session bindin
 wiki plan complete|interrupt|archive <page>            # lifecycle; complete/archive clear the binding
 ```
 
+Backlog items are a capture type (`--type backlog`), with their own subcommand:
+
+```bash
+wiki backlog add --title "wire the deploy hook" --content "..." --for P-0042
+wiki backlog list [--status open|picked_up|done|dropped]
+wiki backlog set <ref> <state>        # ref: inbox:<id> or page path; state: open, picked_up, done, dropped
+```
+
 Clash handling: `plan start` in a session that already has an active plan is
 refused unless `--replace` (the old plan is superseded by the new one). A stale
 binding (completed/archived/expired plan under a reused session name) warns and
@@ -124,18 +135,21 @@ wiki audit --json                          # orphans, broken links, stale inbox,
 wiki audit --collisions --repo Soypete/kei-cli   # diff open PRs against active claims
 wiki audit --vocabulary                    # advisory T-box check: domain/range mismatches, unknown types/predicates
 wiki vocab diff                            # how the installed tbox.toml differs from the starter (never overwrites)
-wiki vocab export --ttl                    # emit the RDFS/OWL Turtle T-box
+wiki vocab export --ttl [--starter]        # emit the RDFS/OWL Turtle T-box; --starter emits the shipped starter
+wiki vocab export --skill-md               # regenerate references/classification.md (committed, byte-checked by a test)
 ```
 
-`wiki migrate vocabulary [--yes]` is the opt-in migration that adds
-`supersedes`/`part_of` (and later `plan`/`backlog`) to an installed
-`tbox.toml`. It reports drift against the starter and never overwrites.
+`wiki migrate vocabulary [--yes] [--definitions]` is the opt-in migration that
+adds `supersedes`/`part_of`, `plan`/`backlog` and their classification metadata
+to an installed `tbox.toml`. It reports drift against the starter and never
+overwrites. Other migrations: `plan-vocabulary`, `worker-capacity`.
 
 ## Owner-only: delete and archive
 
 ```bash
 wiki delete  page|inbox <exact path or id>   # really removes; logged in log.md
-wiki archive page|inbox <exact path or id>   # moves to wiki/.archive/ (inbox records to inbox/archived/); reversible
+wiki archive page|inbox <exact path or id>   # moves to wiki/.archive/ (inbox records to inbox/archived/)
+wiki restore <archived path or id>           # undo an archive (owner command too)
 ```
 
 Both are exact-match, no globs. **Neither is for agents**: agents supersede or

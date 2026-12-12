@@ -49,10 +49,10 @@ wiki stats
 wiki capture --title "finding" --type claim --content "..." --link derived_from:imported/whitepaper
 wiki audit
 wiki audit --json
-wiki claim --repo HaikeiLabs/kei-cli --paths "internal/app/*.go" --branch feat/x --pr 123 --owner gc-1 --expires 7d
-wiki claims --repo HaikeiLabs/kei-cli
-wiki reserve --repo HaikeiLabs/kei-policy-catalog --kind migration --value 173 --owner pm-1
-wiki audit --collisions --repo HaikeiLabs/kei-cli
+wiki claim --repo your-org/your-repo --paths "internal/app/*.go" --branch feat/x --pr 123 --owner gc-1 --expires 7d
+wiki claims --repo your-org/your-repo
+wiki reserve --repo your-org/your-repo --kind migration --value 173 --owner pm-1
+wiki audit --collisions --repo your-org/your-repo
 wiki delete page wiki/claim/indexed-retrieval-wins.md
 wiki delete inbox rec-1
 ```
@@ -81,8 +81,8 @@ for collisions and tells the worker what to do (chain, wait, renumber).
 **Claim the paths you edit.** Before touching shared paths, look, claim, and release:
 
 ```
-wiki claims --repo HaikeiLabs/kei-cli --paths "internal/app/*.go"      # who holds these right now?
-wiki claim  --repo HaikeiLabs/kei-cli --paths "internal/app/*.go,README.md" \
+wiki claims --repo your-org/your-repo --paths "internal/app/*.go"      # who holds these right now?
+wiki claim  --repo your-org/your-repo --paths "internal/app/*.go,README.md" \
             --branch feat/x --pr 123 --owner <your-worker-name> --expires 7d
 wiki release <claim-id>                                                 # when the PR merges or you stop
 ```
@@ -95,9 +95,9 @@ wiki release <claim-id>                                                 # when t
 can pick the same value: database migration numbers, eval-case ids, schema versions.
 
 ```
-wiki claims --repo HaikeiLabs/kei-policy-catalog                       # reservations show up next to claims
+wiki claims --repo your-org/your-repo                       # reservations show up next to claims
 git ls-tree --name-only origin/main migrations/ | tail -3              # the base branch's current maximum
-wiki reserve --repo HaikeiLabs/kei-policy-catalog --kind migration --value 173 --owner <your-worker-name>
+wiki reserve --repo your-org/your-repo --kind migration --value 173 --owner <your-worker-name>
 ```
 
 1. **Look first.** Read the existing reservations (`wiki claims --repo R`) and the base branch's current maximum.
@@ -161,7 +161,7 @@ Pick the capture type by what the record *is*:
 
 Supersede by id: when a record replaces another, capture the new one with `--link supersedes:<capture-id or page path>` (the tracing record; organize resolves it and marks the target superseded). No title heuristics.
 
-<!-- TODO(plan-core): replace this section with the output of `wiki vocab export --skill-md` once that command exists, and link it as the classification guide. Do not hand-write it beyond this placeholder. -->
+<!-- TODO: replace this section with the output of `wiki vocab export --skill-md` once that command exists, and link it as the classification guide. Do not hand-write it beyond this placeholder. -->
 
 ## Rules
 

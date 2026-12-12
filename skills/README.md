@@ -5,8 +5,11 @@ This repo ships skills for two agents that work together:
 - [**wiki**](#wiki) — search and capture in the herdr wiki knowledge base.
 - [**herdr-orchestrator**](#herdr-orchestrator) — orchestrate parallel coding
   work across herdr worker agents (policy layer over the base herdr skill).
+- [**herdr-reviewer**](#herdr-reviewer) — review a worker's PR as a pi agent:
+  read the handoff, review the diff, capture an `ack` or `blocker`. Never
+  merges, never pushes.
 
-A third skill, [**worker-git-identity**](#worker-git-identity), is a template
+A fourth skill, [**worker-git-identity**](#worker-git-identity), is a template
 for having workers commit, push and open PRs as a bot account instead of you.
 
 All skills are available for three harnesses: Claude Code, Codex (plugin), and
@@ -15,6 +18,22 @@ opencode. All copies are byte-identical (verified by `tests/test_skill_drift.py`
 herdr-orchestrator is a **policy layer** over the base herdr skill. It requires
 `herdr` (installed and running) plus the `wiki` CLI (`haikei_wiki`) from this
 plugin; without both it stops with a clear error.
+
+---
+
+## Install (any harness via the skills CLI)
+
+The repo is a [skills.sh](https://skills.sh)-compatible package. Install one
+skill by name:
+
+```bash
+npx skills add Soypete/herdr-wiki-plugin --skill wiki
+```
+
+Check for duplicates before installing: `npx skills list` shows what is already
+installed, and the CLI warns when a skill with the same name exists elsewhere.
+The `wiki` skill works on its own; the `herdr-orchestrator` and `herdr-reviewer`
+skills assume herdr and the wiki CLI are installed (see prerequisites below).
 
 ---
 
@@ -115,14 +134,18 @@ wiki audit [--collisions [--repo owner/name]]
 wiki stats
 wiki capture --title T --type T --content C [--link predicate:target ...]
 wiki organize [--daemon]  # scheduled runner; see scripts/com.haikei.wiki-organize.plist (15-min launchd job, single-writer lock, run log in the state dir, no LLM calls)
-wiki migrate plan-vocabulary [--yes]  # opt-in: adds the plan entity type to an installed tbox.toml
-wiki plan status|active|complete|interrupt|archive <page>  # plan lifecycle; `status`/takeover lists open tasks of active or interrupted plans
-wiki migrate plan-vocabulary [--yes]
-wiki plan status|active|complete|interrupt|archive <page>
+wiki migrate vocabulary [--yes]  # opt-in: adds supersedes/part_of (and later plan/backlog) to an installed tbox.toml
+wiki vocab diff                  # how the installed tbox differs from the starter (never overwrites)
+wiki vocab export --ttl          # emit the RDFS/OWL Turtle T-box
+wiki plan start --title T --content C [--ttl 7d] [--replace]  # allocate P-NNNN, bind the session; captures link part_of:<P-NNNN>
+wiki plan status|show|extend|bind|unbind|complete|interrupt|archive  # plan lifecycle; `status`/takeover lists open tasks of active or interrupted plans
+wiki graph <page> [--depth N]    # what a decision or plan connects to (supersedes, part_of, blocks, answers)
 wiki audit [--json] [--stale-days N]
-wiki delete page <path>
-wiki delete inbox <id>
+wiki delete page|inbox <exact>   # owner-only: really removes
+wiki archive page|inbox <exact>  # owner-only: moves to wiki/.archive/ (reversible)
 ```
+
+Full command guide with examples: [`claude/wiki/references/commands.md`](claude/wiki/references/commands.md).
 
 Search includes pending inbox records by default (marked `inbox:` in results)
 so agents can see each other's unorganized captures; `--no-inbox` limits the
@@ -162,9 +185,12 @@ lexical-only, offline. `--mode` pins `lexical`/`semantic`; `--explain`
 `--repo` narrow results for orchestrator queries.
 
 `wiki audit` is read-only: scans for orphans, broken links, unindexed pages,
-empty pages, and stale inbox records. `wiki delete` requires an exact path or
-id — no glob/regex patterns — and logs all deletions in log.md. Inbox records
-are moved to `inbox/deleted/` (not permanently removed).
+empty pages, and stale inbox records. `wiki delete page|inbox <exact>`
+requires an exact path or id — no glob/regex patterns — really removes the
+record, and logs all deletions in log.md. `wiki archive` moves it to
+`wiki/.archive/` (inbox records to `inbox/archived/`) instead, reversible by
+moving it back. **Both are owner-only**: agents supersede or withdraw; they
+never delete or archive.
 
 ---
 
@@ -218,8 +244,24 @@ Claude picks it up automatically. The orchestrator runs `herdr`, `wiki`, and
 The skill ships inside the same `herdr-wiki` plugin that provides the wiki
 skill. If you have already installed the plugin (see [Codex](#codex-1) under
 wiki), the herdr-orchestrator skill is available automatically — no additional
-installation needed. The plugin's `skills/` directory contains both `wiki/`
-and `herdr-orchestrator/`.
+installation needed. The plugin's `skills/` directory contains `wiki/`,
+`herdr-orchestrator/` and `herdr-reviewer/`.
+
+---
+
+## herdr-reviewer
+
+The herdr-reviewer skill turns a pi agent into a PR reviewer: it reads the
+worker's handoff from the wiki (`wiki show <handoff>`), verifies the real PR
+state with `gh pr view`, reviews the diff against the handoff and the wiki
+decisions, runs the test command, and captures its verdict — an `ack` to
+approve or a `blocker` if the worker must fix something first — linked
+`answers:<handoff>`. It never merges, pushes, or commits.
+
+Install like herdr-orchestrator (Claude Code: copy the directory; opencode:
+copy into `.opencode/skills/`; Codex: it ships in the `herdr-wiki` plugin).
+The orchestrator starts reviewers with `herdr pane split --current ...` inside
+the worker's workspace, so the reviewer reads the same checkout.
 
 ---
 

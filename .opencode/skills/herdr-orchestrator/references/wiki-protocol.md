@@ -8,7 +8,7 @@ The wiki (herdr-wiki-plugin, `wiki` CLI) is the shared, durable memory between t
 - `wiki organize` is the single writer to the graph. A separately authorized, single-writer scheduled organizer may run `wiki organize` with a non-overlapping lock; otherwise leave it to the user. Inbox captures are searchable before organizing.
 - The vocabulary is closed. A capture with an unknown `--type` or link predicate is rejected; don't invent new ones. Adding types means editing `tbox.toml`, which is the user's call.
 - **Write to the wiki only through the `wiki` commands** (`capture`, `claim`, `reserve`, `release`, `supersede`, `withdraw`, plan commands). Never create or edit files under the wiki's inbox/ or wiki/ directories by hand: a hand-written record (no capture id, bare-string links, no provenance) breaks organize for every orchestrator.
-- `wiki audit` is read-only. `wiki delete page|inbox <exact>` really removes and `wiki archive page|inbox <exact>` moves to `wiki/.archive/` — both are exact-match, logged, **owner-only**. The orchestrator and workers never delete or archive; they supersede or withdraw.
+- `wiki audit` is read-only. `wiki delete page|inbox <exact>` really removes, `wiki archive page|inbox <exact>` moves to `wiki/.archive/`, and `wiki restore` undoes an archive — all exact-match, logged, **owner-only**. The orchestrator and workers never delete, archive or restore; they supersede or withdraw.
 
 Types: `claim, contradiction, decision, entity, source, blocker, handoff, ack, release, contract_change, plan, backlog`
 Predicates: `derived_from, contradicts, supports, about, relates_to, answers, acknowledges, blocks, supersedes, part_of`
