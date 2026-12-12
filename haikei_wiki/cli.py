@@ -920,6 +920,21 @@ def _organize(args=None) -> int:
         interval = getattr(args, "interval", 0) or 0
         if interval > 0:
             return daemon_mod.loop(interval_seconds=interval)
+        # No --interval: read the cadence from wiki.toml. mode=interval loops
+        # at [organize] interval (schedule with KeepAlive/RunAtLoad - a
+        # StartInterval would stack loops); mode=on-capture stays one-shot
+        # for the launchd StartInterval use.
+        from . import config as config_mod
+
+        try:
+            cfg = config_mod.load_config()
+        except config_mod.ConfigError as e:
+            print(f"organize: ignoring bad wiki.toml ({e}); running one pass", file=sys.stderr)
+            return daemon_mod.run_once()
+        if cfg.organize.mode == "interval":
+            return daemon_mod.loop(
+                interval_seconds=config_mod.duration_seconds(cfg.organize.interval)
+            )
         return daemon_mod.run_once()
     try:
         result = organize()
