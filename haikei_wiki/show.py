@@ -21,6 +21,30 @@ from .capture import wiki_root
 from .lifecycle import parse_frontmatter
 
 _WIKILINK_RE = re.compile(r"\[\[([^\]|]+)(?:\|[^\]]*)?\]\]")
+_LINK_BULLET_RE = re.compile(r"^-\s*(.+)$", re.M)
+
+
+def _page_links(body: str) -> list[str]:
+    """Wikilink targets, plus string links from the Links section.
+
+    A string link is a `- predicate: target` bullet whose target is not a
+    wikilink (a capture with malformed links); it is rendered as written so
+    the reader can see what was captured.
+    """
+    links = _WIKILINK_RE.findall(body)
+    seen = set(links)
+    m = re.search(r"^##\s*Links\s*$", body, re.M)
+    if m:
+        section = body[m.end() :]
+        nxt = re.search(r"^##\s", section, re.M)
+        if nxt:
+            section = section[: nxt.start()]
+        for bullet in _LINK_BULLET_RE.findall(section):
+            part = bullet.strip()
+            if part and not _WIKILINK_RE.search(part) and part not in seen:
+                links.append(part)
+                seen.add(part)
+    return links
 
 
 class ShowError(ValueError):
@@ -77,6 +101,11 @@ def resolve_page(spec: str, wiki_path: Path | None = None) -> Path:
     for cand in candidates:
         if cand.is_file():
             return cand
+    from .aliases import resolve_alias
+
+    alias = resolve_alias(root, spec)
+    if alias is not None:
+        return alias
     raise ShowError(f"no such page: {spec}")
 
 
@@ -98,10 +127,14 @@ def show_inbox(spec: str, wiki_path: Path | None = None) -> ShownPage:
         record = json.loads(record_path.read_text())
     except (json.JSONDecodeError, OSError) as e:
         raise ShowError(f"unreadable inbox record {record_path.name}: {e}") from e
-    links = [
-        f"{l.get('predicate', '')}:{l.get('target', '')}"
-        for l in record.get("links", [])
-    ]
+    links = []
+    for l in record.get("links", []):
+        if isinstance(l, dict):
+            links.append(f"{l.get('predicate', '')}:{l.get('target', '')}")
+        else:
+            # a malformed string link (no predicate); show it as-is so the
+            # agent can see what was captured instead of crashing on it
+            links.append(str(l))
     return ShownPage(
         path=f"inbox:{record.get('id', record_path.stem)}",
         title=str(record.get("title", "")),
@@ -133,5 +166,5 @@ def show(spec: str, wiki_path: Path | None = None) -> ShownPage:
         ),
         created=str(fields.get("created", "")),
         content=text,
-        links=_WIKILINK_RE.findall(body),
+        links=_page_links(body),
     )

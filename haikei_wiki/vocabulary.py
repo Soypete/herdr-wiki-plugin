@@ -185,6 +185,16 @@ class Vocabulary:
             )
         self.check_entity_type(entity_type)
         for link in links or []:
+            if not isinstance(link, dict):
+                # Real-data case (PR 8): an old capture recorded links as
+                # bare strings. Such a record is malformed - rejected at
+                # capture time, quarantined by organize (inbox/rejected/)
+                # instead of crashing the pass.
+                raise VocabularyViolation(
+                    f"link is not an object (got {type(link).__name__}): "
+                    f"{link!r}; links must be {{predicate, target}} dicts - "
+                    "re-capture with structured links"
+                )
             predicate = link.get("predicate", "")
             if not predicate:
                 raise VocabularyViolation(

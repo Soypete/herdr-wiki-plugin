@@ -42,6 +42,19 @@ def _capture(wiki: Path, **kw) -> Path:
     )
 
 
+def _filed_page(wiki: Path, title: str) -> Path:
+    """The organized page for a record title.
+
+    organize v2 names pages by capture id, so tests resolve the filed page
+    through the processed record; the old slug lives on only as an alias.
+    """
+    for p in sorted((wiki / "inbox" / "processed").glob("*.json")):
+        rec = json.loads(p.read_text())
+        if str(rec.get("title", "")).startswith(title):
+            return wiki / "wiki" / rec["entity_type"] / f"{rec['id']}.md"
+    raise AssertionError(f"no processed record titled {title!r}")
+
+
 # --- backlog add / list / set ---------------------------------------------------
 
 
@@ -96,9 +109,10 @@ def test_backlog_set_organized_page(tmp_path, monkeypatch):
     wiki = _isolate(tmp_path, monkeypatch)
     cli.main(["backlog", "add", "--title", "page item", "--content", "c"])
     organizer.organize(wiki_path=wiki)
-    page = wiki / "wiki" / "backlog" / "page-item.md"
+    page = _filed_page(wiki, "page item")
     assert page.exists()
-    assert cli.main(["backlog", "set", "wiki/backlog/page-item.md", "done"]) == 0
+    rel = page.relative_to(wiki).as_posix()
+    assert cli.main(["backlog", "set", rel, "done"]) == 0
     assert page_status(page) == "done"
 
 
@@ -139,7 +153,7 @@ def test_organize_stamps_backlog_status(tmp_path, monkeypatch):
         extra={"backlog_status": "picked_up"},
     )
     organizer.organize(wiki_path=wiki)
-    page = wiki / "wiki" / "backlog" / "stamped-item.md"
+    page = _filed_page(wiki, "stamped item")
     assert page_status(page) == "picked_up"
 
 
@@ -147,7 +161,7 @@ def test_organize_stamps_backlog_default_open(tmp_path, monkeypatch):
     wiki = _isolate(tmp_path, monkeypatch)
     _capture(wiki, title="default open", entity_type="backlog", content="c")
     organizer.organize(wiki_path=wiki)
-    assert page_status(wiki / "wiki" / "backlog" / "default-open.md") == "open"
+    assert page_status(_filed_page(wiki, "default open")) == "open"
 
 
 def test_organize_carries_for_to_frontmatter(tmp_path, monkeypatch):
@@ -160,7 +174,7 @@ def test_organize_carries_for_to_frontmatter(tmp_path, monkeypatch):
         extra={"backlog_status": "open", "for": "P-0007"},
     )
     organizer.organize(wiki_path=wiki)
-    page = wiki / "wiki" / "backlog" / "item-with-for.md"
+    page = _filed_page(wiki, "item with for")
     fields, _, _ = __import__(
         "haikei_wiki.lifecycle", fromlist=["parse_frontmatter"]
     ).parse_frontmatter(page.read_text())
@@ -178,7 +192,7 @@ def test_organize_stamps_contradiction_open(tmp_path, monkeypatch):
         links=[{"predicate": "contradicts", "target": "wiki/claims/old.md"}],
     )
     organizer.organize(wiki_path=wiki)
-    page = wiki / "wiki" / "contradiction" / "caching-fight.md"
+    page = _filed_page(wiki, "caching fight")
     assert page.exists()
     assert page_status(page) == "open"
 
@@ -189,9 +203,10 @@ def test_answers_link_resolves_contradiction(tmp_path, monkeypatch):
         wiki, title="caching fight", entity_type="contradiction", content="dispute"
     )
     organizer.organize(wiki_path=wiki)
-    page = wiki / "wiki" / "contradiction" / "caching-fight.md"
+    page = _filed_page(wiki, "caching fight")
     assert page_status(page) == "open"
     # owner decision: an answers link to the contradiction resolves it
+    # (the slug target resolves through the alias map organize v2 keeps)
     _capture(
         wiki,
         title="owner call",
@@ -214,7 +229,7 @@ def test_only_a_decision_resolves_contradiction(tmp_path, monkeypatch):
             wiki, title="the fight", entity_type="contradiction", content="dispute"
         )
         organizer.organize(wiki_path=wiki)
-        page = wiki / "wiki" / "contradiction" / "the-fight.md"
+        page = _filed_page(wiki, "the fight")
         assert page_status(page) == "open"
         _capture(
             wiki,
@@ -256,8 +271,8 @@ def test_resolve_builds_graph_at_most_once_per_pass(tmp_path, monkeypatch):
     monkeypatch.setattr(graph_mod, "build_graph", counting)
     organizer.organize(wiki_path=wiki)
     assert len(calls) == 1
-    assert page_status(wiki / "wiki" / "contradiction" / "fight-one.md") == "resolved"
-    assert page_status(wiki / "wiki" / "contradiction" / "fight-two.md") == "resolved"
+    assert page_status(_filed_page(wiki, "fight one")) == "resolved"
+    assert page_status(_filed_page(wiki, "fight two")) == "resolved"
 
     # no decision-with-answers in the pass: the graph is never built
     calls.clear()
@@ -315,7 +330,7 @@ def test_audit_open_contradictions(tmp_path, monkeypatch):
     report = run_audit(wiki, extra_repo_dirs=[])
     open_ones = [f for f in report.findings if f.check == "open_contradiction"]
     assert len(open_ones) == 1
-    assert "open-fight" in open_ones[0].page
+    assert "open fight" in open_ones[0].evidence  # title carried for id-named pages
     assert open_ones[0].confidence == CONF_JUDGMENT
 
 

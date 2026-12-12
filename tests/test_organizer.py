@@ -56,28 +56,29 @@ def test_organize_writes_pages_updates_index_and_log(tmp_path: Path):
     assert len(result.organized) == 2
     assert not result.rejected
 
-    claim_page = wiki / "wiki" / "claim" / "indexed-retrieval-wins.md"
+    # organize v2 (PR 8): pages are named by capture id
+    claim_page = wiki / "wiki" / "claim" / "rec-1.md"
     assert claim_page.exists()
     content = claim_page.read_text()
     assert "title: Indexed retrieval wins" in content
     assert "category: claim" in content
     assert "- derived_from: [[imported/whitepaper]]" in content
 
-    entity_page = wiki / "wiki" / "entity" / "herdr.md"
+    entity_page = wiki / "wiki" / "entity" / "rec-2.md"
     assert entity_page.exists()
 
     index = (wiki / "index.md").read_text()
-    assert "[[claim/indexed-retrieval-wins|Indexed retrieval wins]]" in index
-    assert "[[entity/herdr|Herdr]]" in index
+    assert "[[claim/rec-1|Indexed retrieval wins]]" in index
+    assert "[[entity/rec-2|Herdr]]" in index
 
     log = (wiki / "log.md").read_text()
     assert re.search(
-        r"^## \[\d{4}-\d{2}-\d{2}\] organize \| Indexed retrieval wins -> wiki/claim/indexed-retrieval-wins\.md$",
+        r"^## \[\d{4}-\d{2}-\d{2}\] organize \| Indexed retrieval wins -> wiki/claim/rec-1\.md$",
         log,
         re.M,
     )
     assert re.search(
-        r"^## \[\d{4}-\d{2}-\d{2}\] organize \| Herdr -> wiki/entity/herdr\.md$",
+        r"^## \[\d{4}-\d{2}-\d{2}\] organize \| Herdr -> wiki/entity/rec-2\.md$",
         log,
         re.M,
     )
@@ -157,7 +158,7 @@ def test_organize_files_superseded_status_with_the_page(tmp_path: Path):
     assert len(result.organized) == 1
     from haikei_wiki.lifecycle import parse_frontmatter
 
-    page = wiki / "wiki" / "claim" / "stale-capture.md"
+    page = wiki / "wiki" / "claim" / "rec-sup.md"
     fields, _, _ = parse_frontmatter(page.read_text())
     assert fields["status"] == "superseded"
     assert fields["superseded_by"] == "wiki/claim/newer.md"
@@ -177,7 +178,7 @@ def test_organize_files_withdrawn_status_with_the_page(tmp_path: Path):
 
     from haikei_wiki.lifecycle import parse_frontmatter
 
-    page = wiki / "wiki" / "claim" / "wrong-capture.md"
+    page = wiki / "wiki" / "claim" / "rec-wd.md"
     fields, _, _ = parse_frontmatter(page.read_text())
     assert fields["status"] == "withdrawn"
     assert fields["reason"] == "was wrong when captured"
@@ -217,7 +218,7 @@ def test_organize_recovers_frontmattered_json_records(tmp_path: Path):
     assert not result.rejected
     from haikei_wiki.lifecycle import parse_frontmatter
 
-    page = wiki / "wiki" / "claim" / "double-captured.md"
+    page = wiki / "wiki" / "claim" / "rec-broken.md"
     fields, _, _ = parse_frontmatter(page.read_text())
     assert fields["status"] == "superseded"
     assert fields["superseded_by"] == "inbox/20261001T14533196721-other.json"

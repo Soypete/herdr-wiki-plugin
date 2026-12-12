@@ -92,14 +92,23 @@ def _fmt_value(value: str) -> str:
 def _apply_status(
     text: str,
     *,
-    status: str,
+    status: str | None = None,
+    keep_status: bool = False,
     superseded_by: str | None = None,
     reason: str | None = None,
     extra: dict[str, str] | None = None,
 ) -> str:
-    """Rewrite a page's frontmatter, preserving title/category/created/body."""
+    """Rewrite a page's frontmatter, preserving title/category/created/body.
+
+    Either pass `status` to set it, or `keep_status=True` to leave the
+    current status field exactly as it is (add provenance without touching
+    lifecycle state).
+    """
+    if status is None and not keep_status:
+        raise ValueError("_apply_status needs status or keep_status=True")
     fields, raw, body = parse_frontmatter(text)
-    fields["status"] = status
+    if not keep_status:
+        fields["status"] = status
     if extra:
         for key, value in extra.items():
             fields[key] = value
