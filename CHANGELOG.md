@@ -4,6 +4,42 @@
 
 ### Changed
 
+- **Organize v2 (PR 8).** Filing is now id-first: `wiki organize` writes
+  each capture as `wiki/<type>/<capture-id>.md` (capture ids are
+  timestamped and unique, so two captures with the same title can no
+  longer clobber each other and renaming a page's title never orphans its
+  identity). The old title slug lives on as an alias: `.aliases.json`
+  maps `wiki/<type>/<slug>.md` to the real page (first capture wins; a
+  slug that is already a real page gets no alias — the title-collision
+  case), `wiki show`/graph refs/`resolve_ref` fall back to it after
+  real-page resolution, and inbox wikilinks are rewritten. Filing stamps
+  provenance frontmatter (`capture_id`, `captured_at`, `agent`/`session`)
+  on every filed page. Inbox `[[inbox:<id>|label]]` links on this pass's
+  pages are rewritten to the filed page paths (in either link/target
+  order; a dead target stays as-is instead of crashing the pass), and a
+  record's `supersedes` targets are resolved exactly — by id or page
+  path — stamping the target `superseded` with `superseded_by` pointing
+  at the newer page; an unresolvable supersedes is logged, never fatal.
+  Malformed records are quarantined instead of stopping the pass:
+  unreadable JSON or links that are not `{predicate, target}` objects
+  move to `inbox/rejected/`, capture-side validation now rejects non-dict
+  links with a `re-capture with structured links` message, `wiki show`
+  renders the string links such records carry, and `wiki audit` flags
+  them as `malformed_inbox_record`. Audit findings on id-named pages
+  carry the page title in their evidence (`handoffs_without_plan`,
+  `open_contradiction`).
+
+- **Archive instead of only delete (PR 8).** `wiki archive page <spec>`
+  moves a wiki page to `wiki/.archive/<category>/` (dropping its index.md
+  lines and entry, logged) and `wiki archive inbox <id>` moves a pending
+  record to `inbox/archived/` (exact match enforced) — logged and
+  reversible, unlike `wiki delete` which really removes. `wiki restore
+  <spec>` brings an archived inbox record back (re-indexing it) or an
+  archived page back into the wiki (re-indexing via its file); a bare
+  stem matches uniquely across the archive, and a name collision keeps
+  both files with a `1-` numeric prefix. Archived pages are invisible to
+  show/graph/search; cleanup and archive errors exit 1.
+
 - **Every entity type classified (PR 7 review).** All twelve starter types
   now carry `definition` / `use_when` / `not_when` / `examples` (owner
   definitions: handoff = the minutes of a piece of work, decision = what

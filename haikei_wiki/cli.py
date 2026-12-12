@@ -36,7 +36,7 @@ from .audit import (
     structural_audit,
 )
 from .capture import Capture, CaptureError, CaptureInbox, wiki_root
-from .cleanup import CleanupError, delete_inbox, delete_page
+from .cleanup import ArchiveResult, CleanupError, archive_inbox, archive_page, delete_inbox, delete_page, restore
 from .context import parse_provenance, resolve_worktree
 from .lifecycle import (
     LIFECYCLE_STATES,
@@ -1166,6 +1166,36 @@ def _delete(args) -> int:
     return 0
 
 
+def _archive(args) -> int:
+    result = ArchiveResult()
+    if args.archive_target == "page":
+        result = archive_page(page_spec=args.spec)
+    elif args.archive_target == "inbox":
+        result = archive_inbox(inbox_spec=args.spec)
+    else:
+        print(f"unknown archive target: {args.archive_target}", file=sys.stderr)
+        return 2
+
+    if result.error:
+        print(f"ERROR: {result.error}", file=sys.stderr)
+        return 1
+    if result.archived_page:
+        print(f"archived page: {result.archived_page} (restore with: wiki restore {result.archived_page})")
+    if result.archived_inbox:
+        print(f"archived inbox record: {result.archived_inbox} (restore with: wiki restore {result.archived_inbox})")
+    return 0
+
+
+def _restore(args) -> int:
+    result = restore(spec=args.spec)
+    if result.error:
+        print(f"ERROR: {result.error}", file=sys.stderr)
+        return 1
+    if result.restored:
+        print(f"restored: {result.restored}")
+    return 0
+
+
 def _supersede(page_path: str, by: str, reason) -> int:
     try:
         path = supersede(_resolve_page(page_path), by, reason)
@@ -1441,6 +1471,26 @@ def main(argv=None) -> int:
     )
     p_del.add_argument("spec", help="exact page path or inbox record id")
 
+    p_archive = sub.add_parser(
+        "archive",
+        help="move a wiki page to wiki/.archive/ or an inbox record to "
+        "inbox/archived/ (owner command; logged, reversible — agents "
+        "supersede or withdraw instead)",
+    )
+    p_archive.add_argument(
+        "archive_target",
+        choices=["page", "inbox"],
+        help="what to archive: 'page' or 'inbox'",
+    )
+    p_archive.add_argument("spec", help="exact page path or inbox record id")
+
+    p_restore = sub.add_parser(
+        "restore",
+        help="restore an archived page or inbox record to its original "
+        "location (owner command)",
+    )
+    p_restore.add_argument("spec", help="archived page path/stem or inbox record id")
+
     p_super = sub.add_parser(
         "supersede", help="mark a page superseded by another page/URL"
     )
@@ -1516,6 +1566,10 @@ def main(argv=None) -> int:
         return _audit(args.json, args.stale_days, args.repo_dir, args.structural, getattr(args, "collisions", False), getattr(args, "col_repo", []))
     if args.cmd == "delete":
         return _delete(args)
+    if args.cmd == "archive":
+        return _archive(args)
+    if args.cmd == "restore":
+        return _restore(args)
     if args.cmd == "supersede":
         return _supersede(args.page_path, args.by, args.reason)
     if args.cmd == "withdraw":

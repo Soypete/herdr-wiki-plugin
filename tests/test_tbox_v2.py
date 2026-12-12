@@ -389,7 +389,10 @@ def test_organize_keeps_part_of_link_when_unknown(tmp_path, monkeypatch, capsys)
     result = organizer.organize(wiki_path=wiki)
     assert len(result.organized) == 1
     assert not result.rejected
-    page = wiki / "wiki" / "handoff" / "handoff-to-the-graph.md"
+    # organize v2 (PR 8): page named by capture id; title slug aliased
+    aliases = json.loads((wiki / ".aliases.json").read_text())
+    assert aliases["wiki/handoff/handoff-to-the-graph.md"].endswith(".md")
+    page = wiki / aliases["wiki/handoff/handoff-to-the-graph.md"]
     assert page.exists()
     assert "part_of: [[P-0001]]" in page.read_text()
 

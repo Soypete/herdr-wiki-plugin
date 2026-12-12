@@ -80,16 +80,18 @@ def test_organize_file_to_page(tmp_path, monkeypatch, capsys):
     _, data = _search("docker-ci node group", capsys, "--json")
     paths = [r["path"] for r in data["results"]]
     assert paths and not any(p.startswith("inbox:") for p in paths)
-    assert any("docker" in p for p in paths)
+    # pages are id-named now; the content carries the docker mention
+    assert any("docker" in r["snippet"] for r in data["results"])
 
 
 def test_deleted_page_leaves_the_index(tmp_path, monkeypatch, capsys):
     from haikei_wiki.capture import wiki_root
 
     _isolate(tmp_path, monkeypatch)
-    _capture("orphan claim", "claim", "uniquetoken987 in body", capsys)
+    rec = _capture("orphan claim", "claim", "uniquetoken987 in body", capsys)
     _organize(capsys)
-    page = next((wiki_root() / "wiki").rglob("orphan-claim.md"))
+    page = wiki_root() / "wiki" / "claim" / f"{rec['id']}.md"
+    assert page.is_file()
     rc, _ = _run(["delete", "page", str(page)], capsys)
     assert rc == 0
     rc, data = _search("uniquetoken987", capsys, "--json")
