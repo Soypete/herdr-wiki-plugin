@@ -32,7 +32,7 @@ import os
 import re
 import subprocess
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Optional
 
@@ -47,6 +47,7 @@ COORDINATION_CATEGORIES = (
     "release",
     "entity",
     "source",
+    "backlog",
 )
 
 CONF_LIKELY = "LIKELY STALE"
@@ -1200,6 +1201,192 @@ def _check_handoffs_without_plan(wiki_path: Path, pages) -> list:
     return findings
 
 
+# ---------------------------------------------------------------------------
+# T-box v2 checks: backlog, contradictions, misclassification (PR 7)
+# ---------------------------------------------------------------------------
+
+_ANSWERS_WIKILINK = re.compile(r"answers:\s*\[\[([^\]]+)\]\]")
+
+
+def _pending_records(wiki_path: Path):
+    inbox_dir = wiki_path / "inbox"
+    if not inbox_dir.is_dir():
+        return
+    for path in sorted(inbox_dir.glob("*.json")):
+        try:
+            record = json.loads(path.read_text())
+        except (json.JSONDecodeError, OSError):
+            continue
+        yield path, record
+
+
+def _check_stale_open_backlog(wiki_path, pages, stale_days, now):
+    """Open backlog items older than the stale window (PR 7, advisory)."""
+    findings = []
+    cutoff = now - timedelta(days=stale_days)
+    for page in pages:
+        if page.parent.name != "backlog":
+            continue
+        status = str(_frontmatter(page.read_text()).get("status", "")).strip() or "open"
+        if status != "open":
+            continue
+        created = _page_created(page)
+        if created is None:
+            continue
+        if created.tzinfo is None:
+            created = created.replace(tzinfo=timezone.utc)
+        if created > cutoff:
+            continue
+        findings.append(
+            Finding(
+                _rel(wiki_path, page),
+                "backlog",
+                "stale_open_backlog",
+                CONF_JUDGMENT,
+                f"open since {created.date()} ({(now - created).days}d); "
+                "pick it up, mark it done, or drop it",
+            )
+        )
+    for path, record in _pending_records(wiki_path):
+        if record.get("entity_type") != "backlog":
+            continue
+        if (str(record.get("backlog_status", "")).strip() or "open") != "open":
+            continue
+        try:
+            created = datetime.fromisoformat(str(record.get("created_at", "")))
+        except ValueError:
+            continue
+        if created.tzinfo is None:
+            created = created.replace(tzinfo=timezone.utc)
+        if created > cutoff:
+            continue
+        findings.append(
+            Finding(
+                f"inbox:{record.get('id', path.stem)}",
+                "backlog",
+                "stale_open_backlog",
+                CONF_JUDGMENT,
+                f"open since {created.date()} (pending inbox record); organize or drop it",
+            )
+        )
+    return findings
+
+
+def _answers_targets(wiki_path: Path, pages) -> set:
+    """Raw targets of every `answers` link: page bodies + inbox records."""
+    targets = set()
+    for page in pages:
+        targets.update(m.group(1).strip() for m in _ANSWERS_WIKILINK.finditer(page.read_text()))
+    for _path, record in _pending_records(wiki_path):
+        for link in record.get("links", []):
+            if isinstance(link, dict) and link.get("predicate") == "answers":
+                targets.add(str(link.get("target", "")).strip())
+    proc = wiki_path / "inbox" / "processed"
+    if proc.is_dir():
+        for path in sorted(proc.glob("*.json")):
+            try:
+                record = json.loads(path.read_text())
+            except (json.JSONDecodeError, OSError):
+                continue
+            for link in record.get("links", []):
+                if isinstance(link, dict) and link.get("predicate") == "answers":
+                    targets.add(str(link.get("target", "")).strip())
+    return targets
+
+
+def _contradiction_answered(targets: set, page_rel: str) -> bool:
+    """An answers link names the contradiction page (any common ref form)."""
+    name = Path(page_rel).name
+    cat_rel = page_rel[len("wiki/") :]
+    bare = cat_rel[:-3]
+    stem = name[:-3]
+    return any(t in (page_rel, cat_rel, bare, stem, name) for t in targets)
+
+
+def _check_open_contradictions(wiki_path, pages):
+    """Contradictions with no owner decision answering them (PR 7).
+
+    Lifecycle: a contradiction is open until a decision links `answers:` to
+    it (organize stamps the page resolved; this check also resolves lazily
+    when the page was not re-organized).
+    """
+    findings = []
+    targets = _answers_targets(wiki_path, pages)
+    for page in pages:
+        if page.parent.name != "contradiction":
+            continue
+        rel = _rel(wiki_path, page)
+        status = str(_frontmatter(page.read_text()).get("status", "")).strip() or "open"
+        if status == "resolved" or _contradiction_answered(targets, rel):
+            continue
+        findings.append(
+            Finding(
+                rel,
+                "contradiction",
+                "open_contradiction",
+                CONF_JUDGMENT,
+                "contradiction still open; resolve it with a decision that "
+                "links answers:<this page>",
+            )
+        )
+    return findings
+
+
+_MISCLASS_RULES = (
+    ("claim", "backlog", re.compile(r"\b(todo|to-do|follow[- ]?up|backlog)\b", re.I)),
+    ("backlog", "decision", re.compile(r"\bdecided\b|\bdecision:\s", re.I)),
+    ("handoff", "blocker", re.compile(r"\bblock(ed|ing)\s+(by|on)\b", re.I)),
+)
+
+
+def _check_misclassification(wiki_path, pages, vocab):
+    """Cheap advisory reclassification hints (PR 7). Keyword rules only; the
+    target type must exist in the vocabulary for the hint to apply."""
+    findings = []
+    rules = [
+        (src, dst, rx)
+        for src, dst, rx in _MISCLASS_RULES
+        if dst in vocab.entity_types and src in vocab.entity_types
+    ]
+    for page in pages:
+        src = page.parent.name
+        for rule_src, dst, rx in rules:
+            if src != rule_src:
+                continue
+            m = rx.search(page.read_text())
+            if m:
+                findings.append(
+                    Finding(
+                        _rel(wiki_path, page),
+                        src,
+                        "possible_misclassification",
+                        CONF_JUDGMENT,
+                        f"looks like a {dst} (matched '{m.group(0)}'); "
+                        "advisory - reclassify if wrong",
+                    )
+                )
+                break
+    for path, record in _pending_records(wiki_path):
+        src = str(record.get("entity_type", ""))
+        for rule_src, dst, rx in rules:
+            if src != rule_src:
+                continue
+            m = rx.search(str(record.get("content", "")))
+            if m:
+                findings.append(
+                    Finding(
+                        f"inbox:{record.get('id', path.stem)}",
+                        src,
+                        "possible_misclassification",
+                        CONF_JUDGMENT,
+                        f"looks like a {dst} (matched '{m.group(0)}'); "
+                        "advisory - reclassify if wrong",
+                    )
+                )
+                break
+    return findings
+
+
 def run_audit(
     wiki_path,
     repos=None,
@@ -1230,6 +1417,16 @@ def run_audit(
     findings += _check_contradictions(pages)
     findings += _check_expired_plans(wiki_path)
     findings += _check_handoffs_without_plan(wiki_path, pages)
+    findings += _check_stale_open_backlog(wiki_path, pages, stale_days, now)
+    findings += _check_open_contradictions(wiki_path, pages)
+    try:
+        from .vocabulary import load_vocabulary
+
+        vocab = load_vocabulary()
+    except (OSError, ValueError):
+        vocab = None
+    if vocab is not None:
+        findings += _check_misclassification(wiki_path, pages, vocab)
 
     checks = {}
     for f in findings:
