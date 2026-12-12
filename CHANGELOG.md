@@ -4,6 +4,30 @@
 
 ### Added
 
+- **Backlog entity + classification metadata (PR 7).** The starter T-box
+  gains a `backlog` entity type (open → picked_up → done | dropped, with
+  an optional `for:` field naming what the item is for) and every entity
+  type can now carry rich classification metadata: `definition`,
+  `use_when`, `not_when` (which type to use instead) and `examples` —
+  exported as `skos:definition`, `skos:scopeNote` and `skos:example` in
+  the Turtle T-box. `wiki backlog add --title … --content … [--for …]`
+  parks an item, `wiki backlog list [--status open] [--json]` shows
+  pending inbox records and filed pages together, and
+  `wiki backlog set <ref> <state>` moves state (before organize it flips
+  the record's `backlog_status`; after organize it writes the page's
+  lifecycle status). Organize stamps backlog/contradiction pages with
+  their domain status (open unless the record says otherwise) and carries
+  `for:` into the frontmatter; a decision linked `answers:<contradiction>`
+  resolves it. `wiki audit` learns three advisory findings:
+  `stale_open_backlog`, `open_contradiction` and
+  `possible_misclassification` (cheap keyword hints, never blocking).
+  `wiki vocab export --skill-md` generates the classification guide the
+  wiki skill commits (`classification.md`), with a drift test that fails
+  if the skill copy and the starter T-box disagree. Captures with a
+  `part_of` link stay accepted when the loaded vocabulary predates that
+  predicate (owner decision) — capture prints a one-line stderr note
+  suggesting `wiki migrate vocabulary`.
+
 - **Optional auto-organize (PR 3).** `$HERDR_PLUGIN_CONFIG_DIR/wiki.toml`
   (loader follows worker-capacity.toml; absent file = today's behavior)
   configures `[organize] auto` (default false), `mode`
