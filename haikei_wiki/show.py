@@ -109,49 +109,52 @@ def resolve_page(spec: str, wiki_path: Path | None = None) -> Path:
     raise ShowError(f"no such page: {spec}")
 
 
-def resolve_inbox(spec: str, wiki_path: Path | None = None) -> Path:
-    """Resolve an `inbox:<id>` spec to an existing inbox record file."""
+def _capture_page(root: Path, rid: str) -> Path | None:
+    """A filed page whose capture_id is `rid`, by filename (no graph build)."""
+    for base in (root / "wiki", root / ".archive"):
+        if base.is_dir():
+            for cand in sorted(base.glob(f"*/{rid}.md")):
+                if cand.is_file():
+                    return cand
+    return None
+
+
+def resolve_inbox(spec: str, wiki_path: Path | None = None) -> tuple[str, Path]:
+    """Resolve an `inbox:<id>` spec to ``(location, path)``.
+
+    Handoffs, PRs and prompts keep referring to records as `inbox:<id>`
+    long after organize files them, so resolution goes: the pending
+    record; the filed page carrying that capture_id (by filename, no
+    graph build — covers superseded pages too); the processed record
+    (everything filed before organize v2); the archived record; the
+    archived page. Raises ShowError when nothing matches.
+    """
     root = Path(wiki_path) if wiki_path else wiki_root()
     rid = spec[len("inbox:") :].strip() if spec.startswith("inbox:") else spec.strip()
     if rid.startswith("inbox/"):
         rid = rid[6:]
-    record = root / "inbox" / (rid if rid.endswith(".json") else f"{rid}.json")
-    if record.is_file():
-        return record
-    raise ShowError(f"no such inbox record: {spec}")
-
-
-def show_inbox(spec: str, wiki_path: Path | None = None) -> ShownPage:
-    record_path = resolve_inbox(spec, wiki_path)
-    try:
-        record = json.loads(record_path.read_text())
-    except (json.JSONDecodeError, OSError) as e:
-        raise ShowError(f"unreadable inbox record {record_path.name}: {e}") from e
-    links = []
-    for l in record.get("links", []):
-        if isinstance(l, dict):
-            links.append(f"{l.get('predicate', '')}:{l.get('target', '')}")
-        else:
-            # a malformed string link (no predicate); show it as-is so the
-            # agent can see what was captured instead of crashing on it
-            links.append(str(l))
-    return ShownPage(
-        path=f"inbox:{record.get('id', record_path.stem)}",
-        title=str(record.get("title", "")),
-        category=str(record.get("entity_type", "inbox")),
-        created=str(record.get("created_at", "")),
-        content=str(record.get("content", "")),
-        links=links,
+    rid = rid[:-5] if rid.endswith(".json") else rid
+    if not rid:
+        raise ShowError("empty inbox spec")
+    pending = root / "inbox" / f"{rid}.json"
+    if pending.is_file():
+        return ("inbox", pending)
+    page = _capture_page(root, rid)
+    if page is not None:
+        return ("page", page)
+    processed = root / "inbox" / "processed" / f"{rid}.json"
+    if processed.is_file():
+        return ("processed", processed)
+    archived = root / "inbox" / "archived" / f"{rid}.json"
+    if archived.is_file():
+        return ("archived-record", archived)
+    raise ShowError(
+        f"no such inbox record: inbox:{rid} (not pending, not filed with "
+        "that capture id, not in inbox/processed/ or inbox/archived/)"
     )
 
 
-def show(spec: str, wiki_path: Path | None = None) -> ShownPage:
-    """Print-ready view of a page or inbox record (full content, no truncation)."""
-    root = Path(wiki_path) if wiki_path else wiki_root()
-    spec = spec.strip()
-    if spec.startswith("inbox:") or not spec:
-        return show_inbox(spec, root)
-    page = resolve_page(spec, root)
+def _show_page(page: Path, root: Path) -> ShownPage:
     try:
         text = page.read_text()
     except OSError as e:
@@ -168,3 +171,50 @@ def show(spec: str, wiki_path: Path | None = None) -> ShownPage:
         content=text,
         links=_page_links(body),
     )
+
+
+def _show_record(record_path: Path, ref: str) -> ShownPage:
+    try:
+        record = json.loads(record_path.read_text())
+    except (json.JSONDecodeError, OSError) as e:
+        raise ShowError(f"unreadable inbox record {record_path.name}: {e}") from e
+    links = []
+    for l in record.get("links", []):
+        if isinstance(l, dict):
+            links.append(f"{l.get('predicate', '')}:{l.get('target', '')}")
+        else:
+            # a malformed string link (no predicate); show it as-is so the
+            # agent can see what was captured instead of crashing on it
+            links.append(str(l))
+    return ShownPage(
+        path=ref,
+        title=str(record.get("title", "")),
+        category=str(record.get("entity_type", "inbox")),
+        created=str(record.get("created_at", "")),
+        content=str(record.get("content", "")),
+        links=links,
+    )
+
+
+def show_inbox(spec: str, wiki_path: Path | None = None) -> ShownPage:
+    root = Path(wiki_path) if wiki_path else wiki_root()
+    location, found = resolve_inbox(spec, root)
+    if location in ("page", "archived-page"):
+        return _show_page(found, root)
+    if location == "processed":
+        rid = found.stem
+        return _show_record(found, f"inbox:processed:{rid}")
+    if location == "archived-record":
+        rid = found.stem
+        return _show_record(found, f"inbox:archived:{rid}")
+    return _show_record(found, f"inbox:{found.stem}")
+
+
+def show(spec: str, wiki_path: Path | None = None) -> ShownPage:
+    """Print-ready view of a page or inbox record (full content, no truncation)."""
+    root = Path(wiki_path) if wiki_path else wiki_root()
+    spec = spec.strip()
+    if spec.startswith("inbox:") or not spec:
+        return show_inbox(spec, root)
+    page = resolve_page(spec, root)
+    return _show_page(page, root)

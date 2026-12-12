@@ -7,7 +7,10 @@ and predicated ``- predicate: [[target]]`` Links bullets) and capture links
 (``{"predicate": ..., "target": ...}``). Link targets resolve to pages by
 full path, ``category/slug`` or unique stem; ``P-NNNN`` targets resolve to
 the plan page carrying that ``plan_id`` frontmatter; ``inbox:<id>`` targets
-resolve to the pending record, or to its processed copy once organized.
+resolve to the pending record, to its filed page once organized (the
+organized capture id IS the page — the graph never holds the processed
+record and its page as two nodes), or to its processed copy when no page
+exists (records filed before organize v2).
 
 Traversal (``bfs``) follows outbound edges and, via the vocabulary's
 inverses, inbound ones too: ``part_of`` reaches a plan page forward and
@@ -160,6 +163,10 @@ def _scan_records(g: Graph, records_dir: Path, prefix: str, kind: str) -> None:
         except (OSError, json.JSONDecodeError):
             continue
         ref = f"{prefix}{record.get('id', path.stem)}"
+        # a processed record whose capture was filed as a page is that page
+        # (one node, not two); its links live on the page
+        if kind == "processed" and ref[len(prefix):] in g.capture_pages:
+            continue
         node = Node(
             ref=ref,
             title=str(record.get("title", "")),
@@ -196,13 +203,16 @@ def resolve_ref(g: Graph, target: str) -> str | None:
         return None
     if t.startswith("inbox:"):
         rid = t[len("inbox:"):]
-        if rid.startswith("processed:"):
+        processed = rid.startswith("processed:")
+        if processed:
             rid = rid[len("processed:"):]
-            if (g.root / "inbox" / "processed" / f"{rid}.json").is_file():
-                return f"inbox:processed:{rid}"
-            return None
-        if (g.root / "inbox" / f"{rid}.json").is_file():
+        if not processed and (g.root / "inbox" / f"{rid}.json").is_file():
             return f"inbox:{rid}"
+        # an organized capture id IS its filed page: one node, not the
+        # processed record and the page as two separate nodes
+        page_ref = g.capture_pages.get(rid)
+        if page_ref and (g.root / page_ref).is_file():
+            return page_ref
         if (g.root / "inbox" / "processed" / f"{rid}.json").is_file():
             return f"inbox:processed:{rid}"
         return None
