@@ -267,6 +267,21 @@ def _organize_locked(inbox: CaptureInbox, vocab: Vocabulary) -> OrganizeResult:
         plan_meta = record.get("plan") or {}
         if entity_type == "plan" and plan_meta.get("plan_id"):
             _file_plan_frontmatter(page_file, registry, plan_meta)
+        # domain lifecycles (PR 7): backlog items carry their state in
+        # `backlog_status`; contradictions are open until an owner decision
+        # answers them
+        domain_status = _domain_status(entity_type, record)
+        if domain_status:
+            extra = None
+            if entity_type == "backlog" and str(record.get("for", "")).strip():
+                extra = {"for": str(record["for"]).strip()}
+            apply_lifecycle_status(page_file, status=domain_status, extra=extra)
+            log_note += f" ({domain_status})"
+        if any(
+            isinstance(link, dict) and link.get("predicate") == "answers"
+            for link in links
+        ):
+            _resolve_contradictions(inbox.wiki_path, links)
         date = datetime.now().strftime("%Y-%m-%d")
         log_append(inbox.log_file, f"\n## [{date}] organize | {title} -> {rel}{log_note}")
         _move(path, processed_dir, path.name)
@@ -285,6 +300,51 @@ def _organize_locked(inbox: CaptureInbox, vocab: Vocabulary) -> OrganizeResult:
         except OSError:
             continue
     return result
+
+
+def _domain_status(entity_type: str, record: dict) -> str | None:
+    """Domain lifecycle status stamped onto a filed page (PR 7).
+
+    Backlog items carry their state in `backlog_status` (default open);
+    contradictions are open until an owner decision answers them. Returns
+    None for types with no domain lifecycle.
+    """
+    from .backlog import BACKLOG_STATES, DEFAULT_STATE
+
+    if entity_type == "backlog":
+        state = str(record.get("backlog_status", "") or DEFAULT_STATE).strip()
+        return state if state in BACKLOG_STATES else DEFAULT_STATE
+    if entity_type == "contradiction":
+        return "open"
+    return None
+
+
+def _resolve_contradictions(wiki_path: Path, links: list[dict]) -> None:
+    """An owner decision that `answers` a contradiction resolves it (PR 7).
+
+    The contradiction page's frontmatter status flips open -> resolved. The
+    audit also resolves lazily at read time, so a page filed before its
+    answering decision still reports correctly.
+    """
+    from .graph import build_graph, resolve_ref
+    from .lifecycle import apply_lifecycle_status, page_status
+
+    g = build_graph(wiki_path)
+    for link in links or []:
+        if not isinstance(link, dict) or link.get("predicate") != "answers":
+            continue
+        ref = resolve_ref(g, str(link.get("target", "")))
+        if not ref or not ref.startswith("wiki/contradiction/"):
+            continue
+        page = g.root / ref
+        if not page.is_file() or page_status(page) == "resolved":
+            continue
+        apply_lifecycle_status(page, status="resolved")
+        log_append(
+            g.root / "log.md",
+            f"\n## [{datetime.now().strftime('%Y-%m-%d')}] organize | "
+            f"contradiction {ref} -> resolved (answers link)",
+        )
 
 
 def _file_plan_frontmatter(page_file: Path, registry: PlanRegistry, plan_meta: dict) -> None:
