@@ -12,14 +12,21 @@
   `wiki plan start` uses when `--ttl` is omitted. In `on-capture` mode a
   capture that brings pending records to `min_pending` spawns one
   detached `wiki organize --daemon` pass; the single-writer lock turns a
-  collision into a logged skip, never a failure. `interval` mode leaves
-  captures alone - a launchd LaunchAgent (or any scheduler) runs
-  `python3 -m haikei_wiki organize --daemon` every `interval`; a
-  `[[startup]]` plugin-manifest hook can run the same command at boot.
-  Tests never touch the real plugin state dir: an autouse fixture points
-  `HERDR_PLUGIN_STATE_DIR` at tmp_path, so parallel pytest runs no longer
-  contend on the machine-wide organize lock (a flaky daemon test failed
-  ~1 run in 2 with 3 parallel runs).
+  collision into a logged skip, never a failure. The detached child works
+  from any cwd (repo root on PYTHONPATH - `bin/wiki` only fixes sys.path
+  in its own process), receives the resolved absolute `WIKI_PATH`, and
+  appends its output to the daemon log in the plugin state dir instead of
+  DEVNULL. Both `bin/wiki capture` and the `bin/wiki_capture.py` capture
+  popup trigger auto-organize. A broken wiki.toml prints one stderr line
+  on the capture and the capture still succeeds. `interval` mode leaves
+  captures alone - `wiki organize --daemon` without `--interval` loops at
+  the configured `interval` (schedule it with launchd KeepAlive/RunAtLoad
+  rather than StartInterval); in `on-capture` mode the same command stays
+  one-shot for launchd StartInterval. Tests never touch the real plugin
+  state dir: an autouse fixture points `HERDR_PLUGIN_STATE_DIR` at
+  tmp_path, so parallel pytest runs no longer contend on the
+  machine-wide organize lock (a flaky daemon test failed ~1 run in 2
+  with 3 parallel runs).
 
 - **Graph search (PR 2).** `haikei_wiki/graph.py` builds a typed link graph
   over the wiki (pages + inbox/processed records), with wikilink and

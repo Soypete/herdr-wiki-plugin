@@ -8,7 +8,13 @@ turns contention into a logged skip (exit 0).
 """
 
 import json
+import os
+import subprocess
+import sys
+import time
 from pathlib import Path
+
+import pytest
 
 import haikei_wiki.cli as cli
 from haikei_wiki import config as config_mod
@@ -171,7 +177,7 @@ def test_capture_triggers_auto_organize_end_to_end(tmp_path, monkeypatch):
     wiki = _isolate(tmp_path, monkeypatch)
     _write_wiki_toml(tmp_path, "[organize]\nauto = true\nmin_pending = 1\n")
     calls = []
-    monkeypatch.setattr(organizer, "_spawn_detached_organize", lambda: calls.append(True))
+    monkeypatch.setattr(organizer, "_spawn_detached_organize", lambda w=None: calls.append(True))
     assert cli.main(["capture", "--title", "t", "--type", "claim", "--content", "c"]) == 0
     assert calls == [True]
     assert _pending(wiki) == 1
@@ -180,8 +186,148 @@ def test_capture_triggers_auto_organize_end_to_end(tmp_path, monkeypatch):
 def test_capture_without_config_does_not_spawn(tmp_path, monkeypatch):
     wiki = _isolate(tmp_path, monkeypatch)
     calls = []
-    monkeypatch.setattr(organizer, "_spawn_detached_organize", lambda: calls.append(True))
+    monkeypatch.setattr(organizer, "_spawn_detached_organize", lambda w=None: calls.append(True))
     assert cli.main(["capture", "--title", "t", "--type", "claim", "--content", "c"]) == 0
+    assert calls == []
+
+
+# --- the detached pass actually runs (no stubs) -------------------------------
+
+
+def _wait_for(cond, timeout: float = 25.0, step: float = 0.25) -> bool:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if cond():
+            return True
+        time.sleep(step)
+    return cond()
+
+
+def _e2e_env(tmp_path: Path) -> dict:
+    wiki = tmp_path / "wiki"
+    wiki.mkdir()
+    (wiki / "log.md").write_text("# Wiki Log\n")
+    cfg = tmp_path / "cfg"
+    cfg.mkdir()
+    (cfg / "tbox.toml").write_text(STARTER.read_text())
+    (cfg / "wiki.toml").write_text("[organize]\nauto = true\nmin_pending = 1\n")
+    env = dict(os.environ)
+    env.update(
+        {
+            "WIKI_PATH": str(wiki),
+            "HERDR_PLUGIN_CONFIG_DIR": str(cfg),
+            "HERDR_PLUGIN_STATE_DIR": str(tmp_path / "state"),
+            # prove the child works without inherited path help: bin/wiki only
+            # fixes sys.path in its own process
+            "PYTHONPATH": "",
+        }
+    )
+    return env
+
+
+def _organized(wiki: Path) -> bool:
+    pending = list((wiki / "inbox").glob("*.json"))
+    pages = list(wiki.rglob("*.md"))
+    return not pending and len(pages) > 1  # log.md + at least one organized page
+
+
+def test_bin_wiki_capture_auto_organizes_from_any_cwd(tmp_path):
+    """bin/wiki capture from outside the repo must leave zero pending records.
+
+    Regression: _spawn_detached_organize ran '<python> -m haikei_wiki', but
+    bin/wiki only puts the repo root on sys.path in its own process, so the
+    child could not import haikei_wiki and its stderr went to DEVNULL -
+    captures accumulated and nothing ever organized.
+    """
+    env = _e2e_env(tmp_path)
+    wiki = Path(env["WIKI_PATH"])
+    proc = subprocess.run(
+        [
+            str(ROOT / "bin" / "wiki"),
+            "capture",
+            "--title",
+            "auto e2e",
+            "--type",
+            "claim",
+            "--content",
+            "body",
+        ],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert _wait_for(lambda: _organized(wiki)), (
+        f"inbox not drained by the detached pass; stdout={proc.stdout!r}"
+    )
+    # child output lands in the daemon log, not DEVNULL
+    assert (Path(env["HERDR_PLUGIN_STATE_DIR"]) / "organize-daemon.log").exists()
+
+
+def test_capture_popup_triggers_auto_organize(tmp_path):
+    """The herdr capture popup (bin/wiki_capture.py) triggers auto-organize
+    too, not just the CLI."""
+    env = _e2e_env(tmp_path)
+    wiki = Path(env["WIKI_PATH"])
+    proc = subprocess.run(
+        [
+            sys.executable,
+            str(ROOT / "bin" / "wiki_capture.py"),
+            "--title",
+            "popup e2e",
+            "--type",
+            "claim",
+            "--content",
+            "body",
+        ],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert "captured:" in proc.stdout
+    assert _wait_for(lambda: _organized(wiki)), (
+        f"inbox not drained by the detached pass; stdout={proc.stdout!r}"
+    )
+
+
+def test_spawn_wiring_pythonpath_wiki_path_and_daemon_log(tmp_path, monkeypatch):
+    """The detached child gets the repo root on PYTHONPATH, an absolute
+    resolved WIKI_PATH, and the daemon log (not DEVNULL) for output."""
+    wiki = tmp_path / "wiki"
+    wiki.mkdir()
+    state = tmp_path / "state"
+    monkeypatch.setenv("HERDR_PLUGIN_STATE_DIR", str(state))
+    captured = {}
+
+    class FakeProc:
+        pass
+
+    def fake_popen(cmd, stdin=None, stdout=None, stderr=None, start_new_session=False, env=None):
+        captured.update(cmd=cmd, stdin=stdin, stdout=stdout, stderr=stderr, env=env)
+        return FakeProc()
+
+    monkeypatch.setattr(subprocess, "Popen", fake_popen)
+    organizer._spawn_detached_organize(wiki)
+    assert captured["cmd"] == [sys.executable, "-m", "haikei_wiki", "organize", "--daemon"]
+    assert captured["env"]["PYTHONPATH"].startswith(str(ROOT))
+    assert captured["env"]["WIKI_PATH"] == str(wiki.resolve())
+    assert Path(captured["stdout"].name) == state / "organize-daemon.log"
+    assert "a" in captured["stdout"].mode
+
+
+def test_bad_wiki_toml_prints_stderr_on_capture(tmp_path, monkeypatch, capsys):
+    wiki = _isolate(tmp_path, monkeypatch)
+    _write_wiki_toml(tmp_path, "[organize]\nauto = oops\n")  # invalid TOML
+    calls = []
+    monkeypatch.setattr(organizer, "_spawn_detached_organize", lambda w=None: calls.append(True))
+    assert cli.main(["capture", "--title", "t", "--type", "claim", "--content", "c"]) == 0
+    err = capsys.readouterr().err
+    assert "wiki.toml" in err
     assert calls == []
 
 
