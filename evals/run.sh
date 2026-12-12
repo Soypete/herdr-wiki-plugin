@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Run this plugin's skill evals inside the OpenShell eval sandbox
-# (evals/Containerfile), with the model from a Kei model profile and every
+# (evals/Dockerfile), with the model from a Kei model profile and every
 # run inside a headless herdr server. Manual only: never in CI.
 #
 #   run.sh [--out DIR] [--skill NAME]... [--profile-id UUID]
@@ -74,7 +74,7 @@ done
 
 # --- 0. the sandbox, as start-pi expects it.
 for t in herdr agentware-evals node python3 start-pi /opt/kei/bin/kei-proxy; do
-	command -v "$t" >/dev/null 2>&1 || die "$t is missing: run this in the evals/Containerfile image"
+	command -v "$t" >/dev/null 2>&1 || die "$t is missing: run this in the evals/Dockerfile image"
 done
 case "${KEI_RUNTIME_TOKEN:-}" in
 openshell:resolve:env:*KEI_RUNTIME_TOKEN) ;;

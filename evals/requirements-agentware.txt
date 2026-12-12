@@ -1,5 +1,5 @@
 # agentware-evals (haikeilabs-agentware[evals]) and its dependencies for
-# evals/Containerfile: CPython 3.11, linux aarch64 and x86_64 wheels only,
+# evals/Dockerfile: CPython 3.11, linux aarch64 and x86_64 wheels only,
 # installed with --require-hashes --only-binary=:all: --no-deps.
 # Regenerate: evals/README.md, "Updating the pins".
 annotated-types==0.8.0 \

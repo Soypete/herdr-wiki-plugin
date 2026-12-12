@@ -1,4 +1,4 @@
-# OpenShell sandbox policy for the eval sandbox (evals/Containerfile).
+# OpenShell sandbox policy for the eval sandbox (evals/Dockerfile).
 # evals/host.sh sandbox fills in MODEL_HOST, MODEL_PORT, MODEL_BASE (from the
 # Kei model profile) and ALLOWED_IPS, and passes the result to
 # `openshell sandbox create --policy` as a temp file.
