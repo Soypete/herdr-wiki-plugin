@@ -673,7 +673,10 @@ def _migrate_vocabulary(args) -> int:
     text = cfg.read_text()
     try:
         new_text, changes = migrate_vocabulary_text(
-            text, load_vocabulary(cfg), load_vocabulary(STARTER_TBOX)
+            text,
+            load_vocabulary(cfg),
+            load_vocabulary(STARTER_TBOX),
+            definitions=bool(getattr(args, "definitions", False)),
         )
     except ValueError as e:
         print(f"migrate: {e}", file=sys.stderr)
@@ -771,6 +774,12 @@ def _vocab(args) -> int:
                 print(f"{key.replace('_', ' ')}: {', '.join(values)}")
         if any(d[k] for k in ("missing_types", "missing_predicates", "missing_axioms", "missing_classes")):
             print("run `wiki migrate vocabulary` to append what is missing")
+        elif d["missing_metadata"] or d["description_differs"]:
+            print(
+                "run `wiki migrate vocabulary --definitions` to take the "
+                "starter's classification for the string-form types "
+                "(it prints what it will change first)"
+            )
         return 0
     print("usage: wiki vocab diff|export --ttl", file=sys.stderr)
     return 2
@@ -1306,6 +1315,12 @@ def main(argv=None) -> int:
     )
     p_migrate.add_argument("migration", nargs="?", default="", help="migration name (vocabulary, plan-vocabulary, worker-capacity)")
     p_migrate.add_argument("--yes", action="store_true", help="apply without prompting")
+    p_migrate.add_argument(
+        "--definitions",
+        action="store_true",
+        help="vocabulary: take the starter's classification metadata for "
+        "types you still have as a plain string (prints what it will change)",
+    )
 
     p_vocab = sub.add_parser("vocab", help="inspect the capture T-box (diff against the starter, export Turtle)")
     p_vocab.add_argument("vocab_cmd", choices=["diff", "export"])

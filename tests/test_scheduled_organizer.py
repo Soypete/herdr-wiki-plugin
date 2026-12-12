@@ -315,14 +315,13 @@ def test_cli_plan_active_maps_verb_to_active_state(tmp_path, monkeypatch):
 def test_migrate_adds_plan_type_to_installed_vocabulary(tmp_path, monkeypatch):
     cfg = tmp_path / "cfg"
     cfg.mkdir()
-    starter = STARTER.read_text()
-    # simulate an old install without the plan type
-    old = starter.split("[entity_types]", 1)
-    assert "plan =" in starter  # starter has it; build an old-shaped config
-    old_text = "\n".join(
-        ln
-        for ln in starter.splitlines()
-        if not (ln.startswith("plan ") or ln.startswith("plan ="))
+    # simulate an old install without the plan type (minimal old-shaped vocab;
+    # the table-form starter carries plan plus classes/axioms naming it)
+    old_text = (
+        "[entity_types]\n"
+        'claim = "A claim."\n'
+        "\n[link_predicates]\n"
+        'relates_to = "Related."\n'
     )
     (cfg / "tbox.toml").write_text(old_text)
     monkeypatch.setenv("HERDR_PLUGIN_CONFIG_DIR", str(cfg))

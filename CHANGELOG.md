@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+### Changed
+
+- **Every entity type classified (PR 7 review).** All twelve starter types
+  now carry `definition` / `use_when` / `not_when` / `examples` (owner
+  definitions: handoff = the minutes of a piece of work, decision = what
+  we chose and why, backlog = what someone should do later, plan = how a
+  session will do the work). `not_when` sentences name the type to use
+  instead (a drift test enforces it). `wiki migrate vocabulary` adds
+  missing types in the starter's rich form; `wiki vocab diff` reports
+  `missing_metadata` and `description_differs` instead of claiming a
+  match, and `wiki migrate vocabulary --definitions` is the explicit
+  opt-in to take the starter's classification for string-form types (it
+  prints what it will change first; never touches rich or custom types).
+  Only a **decision** resolves a contradiction (organize and audit both
+  check the type now) and the link graph is built at most once per
+  organize pass. The handoff→blocker misclassification hint is dropped —
+  under the owner's definition a handoff saying what blocked the work is
+  the minutes, not a blocker.
+
 ### Added
 
 - **Backlog entity + classification metadata (PR 7).** The starter T-box

@@ -215,6 +215,10 @@ def _organize_locked(inbox: CaptureInbox, vocab: Vocabulary) -> OrganizeResult:
     registry = PlanRegistry(inbox.wiki_path)
     registry.expire_overdue()
 
+    # answers links from DECISION records only; resolved after the loop so a
+    # pass builds the link graph at most once (PR 7 review)
+    decision_answers: list[dict] = []
+
     for path in inbox.pending():
         record, note = _load_record(path)
         if record is None:
@@ -277,11 +281,13 @@ def _organize_locked(inbox: CaptureInbox, vocab: Vocabulary) -> OrganizeResult:
                 extra = {"for": str(record["for"]).strip()}
             apply_lifecycle_status(page_file, status=domain_status, extra=extra)
             log_note += f" ({domain_status})"
-        if any(
+        # only a DECISION resolves a contradiction (PR 7 review); collect the
+        # answers links and resolve after the loop - one graph build per pass
+        if entity_type == "decision" and any(
             isinstance(link, dict) and link.get("predicate") == "answers"
             for link in links
         ):
-            _resolve_contradictions(inbox.wiki_path, links)
+            decision_answers.extend(links)
         date = datetime.now().strftime("%Y-%m-%d")
         log_append(inbox.log_file, f"\n## [{date}] organize | {title} -> {rel}{log_note}")
         _move(path, processed_dir, path.name)
@@ -292,6 +298,8 @@ def _organize_locked(inbox: CaptureInbox, vocab: Vocabulary) -> OrganizeResult:
 
     # plan page sync: every registry plan's filed page mirrors the record
     # (status incl. the expiry sweep above, session, expiry) — idempotent
+    if decision_answers:
+        _resolve_contradictions(inbox.wiki_path, decision_answers)
     for rec in registry.all():
         try:
             from . import plans as plans_mod
@@ -320,11 +328,14 @@ def _domain_status(entity_type: str, record: dict) -> str | None:
 
 
 def _resolve_contradictions(wiki_path: Path, links: list[dict]) -> None:
-    """An owner decision that `answers` a contradiction resolves it (PR 7).
+    """An owner DECISION that `answers` a contradiction resolves it (PR 7).
 
-    The contradiction page's frontmatter status flips open -> resolved. The
-    audit also resolves lazily at read time, so a page filed before its
-    answering decision still reports correctly.
+    Called at most once per organize pass, with every answers link the pass's
+    decisions carried, so the link graph is built at most once (4k-page wikis
+    cannot afford a rebuild per record). Only decisions reach here: an ack or
+    a handoff answering something is not a settlement. The audit also
+    resolves lazily at read time, so a page filed before its answering
+    decision still reports correctly.
     """
     from .graph import build_graph, resolve_ref
     from .lifecycle import apply_lifecycle_status, page_status

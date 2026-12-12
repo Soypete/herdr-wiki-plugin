@@ -13,6 +13,7 @@ or coerced to a default.
 
 import json
 import os
+import re
 import shutil
 import sys
 import tomllib
@@ -48,7 +49,7 @@ class EntityType:
         description = "..."
         definition = "..."
         use_when = "..."
-        not_when = "decision"
+        not_when = "You are recording a choice already made: use decision."
         examples = ["...", "..."]
 
     while `claim = "description"` stays valid. TTL export maps definition to
@@ -340,11 +341,22 @@ def load_vocabulary(path: Path | None = None) -> Vocabulary:
     )
 
 
+def _type_is_rich(td: EntityType | None) -> bool:
+    """A type carries classification metadata (vs a bare description string)."""
+    return td is not None and bool(td.definition or td.use_when or td.examples)
+
+
 def diff_vocabulary(live: Vocabulary, starter: Vocabulary) -> dict:
     """Report drift between an installed vocabulary and the shipped starter.
 
-    Read-only: migration is a human decision.
+    Read-only: migration is a human decision. Beyond missing/extra terms it
+    reports classification drift: types the starter describes richly that
+    the install still carries as a bare string (`missing_metadata`) and
+    types whose description text differs (`description_differs`). Neither is
+    auto-fixed: taking the starter's wording is an explicit opt-in
+    (`wiki migrate vocabulary --definitions`).
     """
+    both = starter.entity_types & live.entity_types
     return {
         "missing_types": sorted(starter.entity_types - live.entity_types),
         "extra_types": sorted(live.entity_types - starter.entity_types),
@@ -352,6 +364,17 @@ def diff_vocabulary(live: Vocabulary, starter: Vocabulary) -> dict:
         "extra_predicates": sorted(live.link_predicates - starter.link_predicates),
         "missing_axioms": sorted(set(starter.axioms) - set(live.axioms)),
         "missing_classes": sorted(set(starter.classes) - set(live.classes)),
+        "missing_metadata": sorted(
+            t
+            for t in both
+            if _type_is_rich(starter.type_defs.get(t))
+            and not _type_is_rich(live.type_defs.get(t))
+        ),
+        "description_differs": sorted(
+            t
+            for t in both
+            if live.descriptions.get(t, "") != starter.descriptions.get(t, "")
+        ),
     }
 
 
@@ -517,25 +540,75 @@ def _insert_after_header(text: str, header: str, lines: list[str]) -> str:
     return text.replace(header, header + "\n" + "\n".join(lines), 1)
 
 
-def migrate_vocabulary_text(text: str, live: Vocabulary, starter: Vocabulary) -> tuple[str, list[str]]:
+def _entity_type_table(td: EntityType) -> list[str]:
+    lines = [f"[entity_types.{td.name}]"]
+    if td.description:
+        lines.append(f"description = {_toml_str(td.description)}")
+    if td.definition:
+        lines.append(f"definition = {_toml_str(td.definition)}")
+    if td.use_when:
+        lines.append(f"use_when = {_toml_str(td.use_when)}")
+    if td.not_when:
+        lines.append(f"not_when = {_toml_str(td.not_when)}")
+    if td.examples:
+        lines.append(f"examples = {json.dumps(list(td.examples), ensure_ascii=False)}")
+    return lines
+
+
+def _remove_entity_string_line(text: str, name: str) -> str:
+    """Drop the `name = "..."` line from the [entity_types] table (used only
+    by the explicit --definitions opt-in; never by the default migration)."""
+    out = []
+    in_types = False
+    removed = False
+    for line in text.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("["):
+            in_types = stripped == "[entity_types]"
+        elif in_types and not removed and re.match(rf"^{re.escape(name)}\s*=", stripped):
+            removed = True
+            continue
+        out.append(line)
+    return "\n".join(out) + ("\n" if text.endswith("\n") else "")
+
+
+def migrate_vocabulary_text(
+    text: str, live: Vocabulary, starter: Vocabulary, *, definitions: bool = False
+) -> tuple[str, list[str]]:
     """Append starter terms the installed vocabulary lacks. Append-only.
 
-    Never rewrites or removes an existing line: custom types, custom
-    descriptions and custom axioms are kept. Returns (new_text, changes).
+    Never rewrites or removes an existing line by default: custom types,
+    custom descriptions and custom axioms are kept. New types arrive in the
+    starter's form (rich table when the starter carries classification
+    metadata). Returns (new_text, changes).
+
+    `definitions=True` is the explicit opt-in to take the starter's
+    classification for types the install still has as a bare string: their
+    string line is replaced by the starter's rich table. Types the user
+    already has in rich form are never touched, whatever their wording.
     """
     d = diff_vocabulary(live, starter)
     changes: list[str] = []
-    type_lines = [f"{t} = {_toml_str(starter.descriptions.get(t, t))}" for t in d["missing_types"]]
+    string_types = [t for t in d["missing_types"] if not _type_is_rich(starter.type_defs.get(t))]
+    rich_types = [t for t in d["missing_types"] if _type_is_rich(starter.type_defs.get(t))]
     pred_lines = [
         f"{p} = {_toml_str(starter.descriptions.get(p, p))}" for p in d["missing_predicates"]
     ]
-    text = _insert_after_header(text, "[entity_types]", type_lines)
+    text = _insert_after_header(
+        text,
+        "[entity_types]",
+        [f"{t} = {_toml_str(starter.descriptions.get(t, t))}" for t in string_types],
+    )
     text = _insert_after_header(text, "[link_predicates]", pred_lines)
     changes += [f"type {t}" for t in d["missing_types"]]
     changes += [f"predicate {p}" for p in d["missing_predicates"]]
 
     tail: list[str] = []
+    for t in rich_types:
+        tail.append("")
+        tail.extend(_entity_type_table(starter.type_defs[t]))
     if "[classes]" not in text and starter.classes:
+        tail.append("")
         tail.append("[classes]")
         for name in sorted(starter.classes):
             tail.append(f"{name} = {json.dumps(sorted(starter.classes[name]))}")
@@ -546,6 +619,17 @@ def migrate_vocabulary_text(text: str, live: Vocabulary, starter: Vocabulary) ->
         tail.append("")
         tail.append(_axiom_table(pred, starter.axioms[pred]))
         changes.append(f"axioms for {pred}")
+    if definitions:
+        take = [
+            t
+            for t in sorted(set(d["missing_metadata"]) | set(d["description_differs"]))
+            if not _type_is_rich(live.type_defs.get(t))
+        ]
+        for t in take:
+            text = _remove_entity_string_line(text, t)
+            tail.append("")
+            tail.extend(_entity_type_table(starter.type_defs[t]))
+            changes.append(f"definition for {t} (was a plain string)")
     if tail:
         text = text.rstrip("\n") + "\n\n# --- added by `wiki migrate vocabulary` ---\n" + "\n".join(tail) + "\n"
     return text, changes

@@ -14,56 +14,111 @@ hw:Knowledge a owl:Class .
 hw:Ack a owl:Class ;
     rdfs:subClassOf hw:Coordination ;
     rdfs:label "ack"@en ;
-    rdfs:comment "An acknowledgment that a handoff, request, or decision was received."@en .
+    rdfs:comment "An acknowledgment that a handoff, request, or decision was received."@en ;
+    skos:definition "An acknowledgment that a handoff, request, or decision was received."@en ;
+    skos:scopeNote "You received a handoff, request, or decision and are confirming receipt."@en ;
+    skos:scopeNote "You are the one passing the work on, not confirming receipt: use handoff."@en ;
+    skos:example "received the handoff, picking up task 3"@en ;
+    skos:example "acknowledged the merge policy"@en .
 hw:Backlog a owl:Class ;
     rdfs:subClassOf hw:Coordination ;
     rdfs:label "backlog"@en ;
-    rdfs:comment "A small piece of work parked for later; heavier than a todo line, lighter than a plan."@en ;
-    skos:definition "An open item of work that nobody is executing yet, kept so it is not lost."@en ;
+    rdfs:comment "What someone should do later: heavier than a todo line, lighter than a plan."@en ;
+    skos:definition "What someone should do later."@en ;
     skos:scopeNote "Something must be done eventually but not now, and it should survive the session."@en ;
-    skos:scopeNote "decision"@en ;
+    skos:scopeNote "You are recording a choice already made: use decision."@en ;
     skos:example "wire the deploy hook once the contract settles"@en ;
     skos:example "audit stale locks after the next release"@en .
 hw:Blocker a owl:Class ;
     rdfs:subClassOf hw:Coordination ;
     rdfs:label "blocker"@en ;
-    rdfs:comment "A blocking issue that stalls the dependent task until resolved."@en .
+    rdfs:comment "A blocking issue that stalls the dependent task until resolved."@en ;
+    skos:definition "A blocking issue that stalls the dependent task until it is resolved."@en ;
+    skos:scopeNote "Work is stalled now and whoever owns the dependency needs to see it."@en ;
+    skos:scopeNote "The task is merely waiting to be picked up, nothing is stalled: use backlog."@en ;
+    skos:example "the deploy is stalled until the credential rotates"@en ;
+    skos:example "CI is red on the shared runner"@en .
 hw:Claim a owl:Class ;
     rdfs:subClassOf hw:Knowledge ;
     rdfs:label "claim"@en ;
-    rdfs:comment "A discrete assertion extracted from a source, conversation, or pane."@en .
+    rdfs:comment "A discrete assertion extracted from a source, conversation, or pane."@en ;
+    skos:definition "A discrete assertion extracted from a source, a conversation, or a pane."@en ;
+    skos:scopeNote "A single point worth keeping surfaced and should be citable on its own."@en ;
+    skos:scopeNote "You are filing the raw document itself: use source."@en ;
+    skos:example "the benchmark reports 3x throughput on Apple silicon"@en ;
+    skos:example "kei-proxy never sees plaintext credentials"@en .
 hw:ContractChange a owl:Class ;
     rdfs:subClassOf hw:Coordination ;
     rdfs:label "contract_change"@en ;
-    rdfs:comment "A change to an inter-agent contract, such as the coordination protocol."@en .
+    rdfs:comment "A change to an inter-agent contract, such as the coordination protocol."@en ;
+    skos:definition "A change to an inter-agent contract, such as the coordination protocol."@en ;
+    skos:scopeNote "A shared rule changed and every agent must adopt the new version."@en ;
+    skos:scopeNote "You are recording the decision that caused the change: use decision."@en ;
+    skos:example "handoffs now require a plan id"@en ;
+    skos:example "captures now bind to the herdr session's plan"@en .
 hw:Contradiction a owl:Class ;
     rdfs:subClassOf hw:Knowledge ;
     rdfs:label "contradiction"@en ;
-    rdfs:comment "A recorded conflict between two claims or pages."@en .
+    rdfs:comment "A recorded conflict between two claims or pages, open until a decision answers it."@en ;
+    skos:definition "Two records disagree right now; the conflict stays open until a decision answers it."@en ;
+    skos:scopeNote "Two claims or pages conflict and the disagreement must stay visible until it is settled."@en ;
+    skos:scopeNote "You have already settled the disagreement: use decision."@en ;
+    skos:example "two plans claim the same repo lock"@en ;
+    skos:example "one page says the API is stable, another says it changed"@en .
 hw:Decision a owl:Class ;
     rdfs:subClassOf hw:Knowledge ;
     rdfs:label "decision"@en ;
-    rdfs:comment "A recorded decision with its context and rationale."@en .
+    rdfs:comment "What we chose, and why."@en ;
+    skos:definition "What we chose, and why."@en ;
+    skos:scopeNote "A choice was just made and its context and rationale should outlive the session."@en ;
+    skos:scopeNote "You are recording a conflict that still has to be settled: use contradiction."@en ;
+    skos:example "we merge the stack bottom-up with squashes"@en ;
+    skos:example "the plugin id stays herdr.wiki"@en .
 hw:Entity a owl:Class ;
     rdfs:subClassOf hw:Knowledge ;
     rdfs:label "entity"@en ;
-    rdfs:comment "A named thing (person, project, tool, concept) worth its own page."@en .
+    rdfs:comment "A named thing (person, project, tool, concept) worth its own page."@en ;
+    skos:definition "A named thing (a person, project, tool, or concept) worth its own page."@en ;
+    skos:scopeNote "The same named thing keeps coming up and deserves one canonical page."@en ;
+    skos:scopeNote "You are making an assertion about the thing rather than describing the thing: use claim."@en ;
+    skos:example "kei-proxy, the governance sidecar"@en ;
+    skos:example "the L2WS curriculum project"@en .
 hw:Handoff a owl:Class ;
     rdfs:subClassOf hw:Coordination ;
     rdfs:label "handoff"@en ;
-    rdfs:comment "A task or claim passed from one agent or context to another."@en .
+    rdfs:comment "A historical record, the minutes of a piece of work: what was done or not done, and why."@en ;
+    skos:definition "A historical record, the minutes of a piece of work: what was done or not done, and why."@en ;
+    skos:scopeNote "Work finished or stopped and the next agent or session needs the minutes to pick it up."@en ;
+    skos:scopeNote "You are recording what someone should do later, not what happened: use backlog."@en ;
+    skos:example "the minutes of P-0004: tasks 1-2 done, 3 left, and why we stopped"@en ;
+    skos:example "graph search is ready for review at 010f314"@en .
 hw:Plan a owl:Class ;
     rdfs:subClassOf hw:Coordination ;
     rdfs:label "plan"@en ;
-    rdfs:comment "A session-scoped execution plan with tasks, owners, status, and recoverable incomplete work."@en .
+    rdfs:comment "How a session will do the work: tasks, owners, status, and recoverable incomplete work."@en ;
+    skos:definition "How a session will do the work: tasks, owners, and status."@en ;
+    skos:scopeNote "A session (or a longer effort) needs an execution plan others can follow and recover from."@en ;
+    skos:scopeNote "You are recording what already happened instead of what will happen: use handoff."@en ;
+    skos:example "this session's P-0004 with three tasks and owners"@en ;
+    skos:example "the organize-v2 rollout plan"@en .
 hw:Release a owl:Class ;
     rdfs:subClassOf hw:Coordination ;
     rdfs:label "release"@en ;
-    rdfs:comment "A declared release of a resource, lock, or responsibility."@en .
+    rdfs:comment "A declared release of a resource, lock, or responsibility."@en ;
+    skos:definition "A declared release of a resource, lock, or responsibility."@en ;
+    skos:scopeNote "Something held (a lock, a claim, a duty) was let go and others may take it."@en ;
+    skos:scopeNote "You are recording that work was received rather than let go: use ack."@en ;
+    skos:example "the repo lock is free"@en ;
+    skos:example "the on-call duty moves back to the owner"@en .
 hw:Source a owl:Class ;
     rdfs:subClassOf hw:Knowledge ;
     rdfs:label "source"@en ;
-    rdfs:comment "An immutable raw source document ingested into the wiki (raw/ + a wiki page)."@en .
+    rdfs:comment "An immutable raw source document ingested into the wiki (raw/ + a wiki page)."@en ;
+    skos:definition "The immutable raw document a piece of knowledge came from, ingested into the wiki (raw/ plus its wiki page)."@en ;
+    skos:scopeNote "A raw artifact arrived that later claims will cite as evidence."@en ;
+    skos:scopeNote "You are recording an assertion drawn from the document, not the document itself: use claim."@en ;
+    skos:example "the spec PDF dropped into raw/"@en ;
+    skos:example "the transcript of a recorded design review"@en .
 
 hw:about a owl:ObjectProperty ;
     owl:inverseOf hw:subjectOf ;
