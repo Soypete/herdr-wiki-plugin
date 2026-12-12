@@ -1194,6 +1194,7 @@ def _check_handoffs_without_plan(wiki_path: Path, pages) -> list:
                     check="handoffs_without_plan",
                     confidence=CONF_JUDGMENT,
                     evidence=(
+                        f"'{record.get('title', '') or record_path.stem}' has "
                         "no part_of plan link; capture handoffs with --plan "
                         "or bind the session"
                     ),
