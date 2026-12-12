@@ -485,11 +485,25 @@ def _rewrite_inbox_links(wiki_path: Path, rel: str, filed: dict) -> None:
         page.write_text(new, encoding="utf-8")
 
 
+def _compact_worktree(value) -> str:
+    """Worktree for page frontmatter: home-relative, or as-is when outside
+    $HOME (never an absolute home path)."""
+    p = str(value or "").strip()
+    if not p:
+        return ""
+    home = str(Path.home())
+    if p == home or p.startswith(home.rstrip("/") + os.sep):
+        return os.path.relpath(p, home)
+    return p
+
+
 def _stamp_provenance(page_file: Path, record: dict, record_id: str) -> None:
     """Capture provenance onto the page frontmatter (organize v2).
 
-    capture_id and captured_at always; agent/session when the record's
-    provenance carries them. Lifecycle status is left untouched.
+    capture_id and captured_at always; agent, session, plan, workspace,
+    worktree, branch and pane when the record's provenance carries them.
+    The worktree is stored home-relative (or as-is outside $HOME), never
+    as an absolute home path. Lifecycle status is left untouched.
     """
     from .lifecycle import _apply_status
 
@@ -499,12 +513,18 @@ def _stamp_provenance(page_file: Path, record: dict, record_id: str) -> None:
         extra["captured_at"] = captured
     prov = record.get("provenance")
     if isinstance(prov, dict):
-        agent = str(prov.get("agent", "")).strip()
-        session = str(prov.get("session", "")).strip()
-        if agent:
-            extra["agent"] = agent
-        if session:
-            extra["session"] = session
+        def put(key: str, value) -> None:
+            v = str(value or "").strip()
+            if v:
+                extra[key] = v
+
+        put("agent", prov.get("agent"))
+        put("session", prov.get("session"))
+        put("plan", prov.get("plan_id"))
+        put("workspace", prov.get("workspace_label") or prov.get("workspace"))
+        put("worktree", _compact_worktree(prov.get("worktree")))
+        put("branch", prov.get("worktree_branch"))
+        put("pane", prov.get("pane"))
     text = page_file.read_text(encoding="utf-8")
     page_file.write_text(
         _apply_status(text, keep_status=True, extra=extra), encoding="utf-8"

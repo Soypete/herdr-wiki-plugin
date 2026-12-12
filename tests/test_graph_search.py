@@ -87,6 +87,89 @@ def _organize(wiki):
     assert cli.main(["organize"]) == 0
 
 
+# --- organized capture ids resolve to their pages (PR 58 review fix 4) ---------
+
+
+def test_graph_resolves_organized_inbox_id_to_its_page(tmp_path, monkeypatch):
+    from haikei_wiki import graph as graph_mod
+
+    wiki = _isolate(tmp_path, monkeypatch)
+    _capture(wiki, "Filing target", "claim", "the body")
+    rid = _record_id(wiki, "Filing target")
+    _organize(wiki)
+    page_ref = _page_ref(wiki, "Filing target")
+    _page(wiki, "decision", "hop-b", "# b\n")
+    page_file = wiki / page_ref
+    page_file.write_text(page_file.read_text() + "\n## Links\n\n- relates_to: [[decision/hop-b]]\n")
+
+    g = graph_mod.build_graph(wiki)
+    # the organized id now IS the page: one node, not record + page
+    assert graph_mod.resolve_ref(g, f"inbox:{rid}") == page_ref
+    assert graph_mod.resolve_ref(g, f"inbox:processed:{rid}") == page_ref
+    assert f"inbox:processed:{rid}" not in g.nodes
+    hits = graph_mod.bfs(g, f"inbox:{rid}", depth=1)
+    assert hits == graph_mod.bfs(g, page_ref, depth=1)
+    assert any(h.ref == "wiki/decision/hop-b.md" for h in hits)
+
+
+def test_graph_keeps_processed_node_when_no_page_exists(tmp_path, monkeypatch):
+    """Pre-L5 processed records (filed under slugs or never filed) stay nodes."""
+    from haikei_wiki import graph as graph_mod
+
+    wiki = _isolate(tmp_path, monkeypatch)
+    processed = wiki / "inbox" / "processed"
+    processed.mkdir(parents=True)
+    rid = "20261001T144448933485-old9"
+    (processed / f"{rid}.json").write_text(json.dumps({
+        "id": rid, "title": "old handoff", "entity_type": "handoff",
+        "content": "old", "links": [], "created_at": "2026-10-01T14:44:48",
+    }))
+    g = graph_mod.build_graph(wiki)
+    assert graph_mod.resolve_ref(g, f"inbox:{rid}") == f"inbox:processed:{rid}"
+    assert f"inbox:processed:{rid}" in g.nodes
+
+
+# --- pre-L5 pages keep resolvable [[inbox:]] links (PR 58 review fix 5) --------
+
+
+def test_pre_l5_page_inbox_links_resolve_when_shown_and_walked(
+    tmp_path, monkeypatch, capsys
+):
+    from haikei_wiki import graph as graph_mod
+
+    wiki = _isolate(tmp_path, monkeypatch)
+    processed = wiki / "inbox" / "processed"
+    processed.mkdir(parents=True)
+    rid = "20261001T144448933485-old1"
+    (processed / f"{rid}.json").write_text(json.dumps({
+        "id": rid, "title": "old decision", "entity_type": "decision",
+        "content": "the old decision text", "links": [],
+        "created_at": "2026-10-01T14:44:48",
+    }))
+    # a pre-L5 page: slug filename, [[inbox:<id>]] link left as written
+    page = wiki / "wiki" / "decision" / "old-summary.md"
+    page.parent.mkdir(parents=True, exist_ok=True)
+    page.write_text(
+        "---\ntitle: old summary\ncategory: decision\ncreated: 2026-10-01\n---\n\n"
+        f"See [[inbox:{rid}|the old decision]].\n"
+    )
+
+    # shown: the link stays and the target resolves to the processed record
+    rc = cli.main(["show", "decision/old-summary"])
+    assert rc == 0
+    assert f"[[inbox:{rid}" in capsys.readouterr().out
+    rc = cli.main(["show", f"inbox:{rid}"])
+    out = capsys.readouterr().out
+    assert rc == 0
+    assert "the old decision text" in out
+    assert f"inbox:processed:{rid}" in out
+
+    # walked: bfs from the page reaches the record node
+    g = graph_mod.build_graph(wiki)
+    hits = graph_mod.bfs(g, "wiki/decision/old-summary.md", depth=1)
+    assert any(h.ref == f"inbox:processed:{rid}" for h in hits)
+
+
 # --- graph traversal ----------------------------------------------------------
 
 
