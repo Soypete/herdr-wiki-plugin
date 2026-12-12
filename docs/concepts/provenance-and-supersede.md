@@ -9,11 +9,19 @@ where it came from, what it belongs to, and whether it's still current.
 
 ## Provenance on every capture
 
-Each capture records its origin, read from herdr's plugin context and the
-environment:
+Each capture records available origin information. Plugin popups provide
+`HERDR_PLUGIN_CONTEXT_JSON`; CLI agents can supply `HERDR_WORKSPACE_ID`,
+`HERDR_TAB_ID` and `HERDR_PANE_ID` when fields are missing from that context.
+Context values take precedence. The session comes from `HERDR_SESSION`, and
+the capture's plan is resolved as described below. The agent name falls back
+to a pane lookup through `herdr agent list`. Worktree resolution first checks
+herdr worktrees for the current directory, then the worktree open in the
+workspace; if neither matches, it falls back to the current git root and
+branch. These lookups are best-effort, so fields may be absent. The record can
+include:
 
 - `workspace`, `workspace_label`, `tab`, `pane` and `agent`;
-- the worktree, resolved through `herdr worktree list`;
+- the worktree and branch;
 - the herdr session (`$HERDR_SESSION`);
 - the plan the capture belongs to, if one resolves (below);
 - the selected text, when the capture came from a selection.

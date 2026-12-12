@@ -79,6 +79,12 @@ wiki stats
 wiki capture --title T --type T --content C [--link p:t ...]
 wiki organize
 wiki audit [--json] [--stale-days N] [--structural] [--vocabulary]
+wiki claim --repo <owner/name> --paths <globs> [--branch BRANCH] [--pr PR] [--owner OWNER] [--expires DURATION]
+wiki claims [--repo REPO] [--paths GLOBS] [--json]
+wiki release <claim-id>
+wiki reserve --repo <owner/name> --kind KIND --value VALUE [--owner OWNER]
+wiki supersede <page-path> --by <page-path-or-url> [--reason REASON]
+wiki withdraw <page-path> --reason REASON
 wiki graph <ref> [--depth N] [--json]
 wiki backlog add --title T --content C [--for REF]
 wiki backlog list [--status STATE] [--json]
@@ -243,11 +249,7 @@ An existing install keeps its own `tbox.toml`; upgrading does not replace it. Ru
 
 ## Provenance
 
-Each capture records where it came from, read from
-`HERDR_PLUGIN_CONTEXT_JSON`: `workspace`, `workspace_label`, `tab`, `pane`,
-`agent`, and `selected_text` (when selected). Worktree provenance is resolved
-via `herdr worktree list --workspace <id>` (the context JSON carries no
-worktree field).
+Captures include available herdr context, CLI environment, session, plan and worktree details. See [provenance and supersede](concepts/provenance-and-supersede.md#provenance-on-every-capture) for the lookup order and fields.
 
 ## Repo layout
 
@@ -258,17 +260,33 @@ agent-instructions.md    # paste-me block for CLAUDE.md / AGENTS.md
 bin/                     # thin entrypoints Herdr launches
   wiki                   # agent-facing CLI launcher (symlink onto PATH)
 haikei_wiki/             # the logic package (testable)
-  cli.py                 # agent-context CLI (search/stats/capture/organize/audit/delete)
-  vocabulary.py          # closed-vocabulary loader + write-boundary checks
-  context.py             # HERDR_PLUGIN_CONTEXT_JSON -> provenance
-  capture.py             # atomic inbox writer + log append
-  organizer.py           # single-writer inbox -> wiki reconciliation
-  audit.py               # read-only structural audit (orphans, broken links, …)
-  cleanup.py             # safe, exact-selection delete of pages or inbox records
-  herdr.py               # $HERDR_BIN_PATH helper
-  adapter.py             # vendored LLMWikiAdapter (storage layer)
+  __init__.py, __main__.py # package and module entry point
+  cli.py                 # wiki command parser and dispatch
+  adapter.py             # vendored LLMWikiAdapter storage layer
+  aliases.py             # capture ID and legacy slug resolution
+  audit.py               # read-only coordination and structural audits
+  backlog.py             # backlog items and status transitions
+  capture.py             # atomic inbox writer and log append
+  claims.py              # path claims and reservations
+  cleanup.py             # delete, archive and restore
+  config.py              # wiki.toml organization and plan settings
+  context.py             # provenance and worktree resolution
+  daemon.py              # scheduled organizer runner
+  graph.py               # linked page and inbox graph traversal
+  herdr.py               # Herdr command helper
   interfaces.py          # vendored shared dataclasses
-  starter_tbox.toml      # PROVISIONAL starter vocabulary
+  lifecycle.py           # supersede, withdraw and status helpers
+  organizer.py           # single-writer inbox reconciliation
+  plan_registry.py       # plan IDs, session bindings and expiry
+  plans.py               # plan lifecycle
+  search_index.py        # lexical and optional semantic search index
+  show.py                # full page and inbox record lookup
+  textsearch.py          # tokenized text matching
+  vocab_audit.py         # advisory vocabulary checks
+  vocabulary.py          # vocabulary loading, validation and export
+  workers_config.py      # worker dispatch capacity configuration
+  starter_tbox.toml      # starter capture vocabulary
+  capture_tbox.ttl       # generated Turtle export of the starter
 .opencode/skills/wiki/   # OpenCode skill (SKILL.md)
 skills/                  # skills for other agents
   claude/wiki/SKILL.md   # Claude Code skill
