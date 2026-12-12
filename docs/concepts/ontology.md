@@ -98,6 +98,21 @@ and a test fails if it drifts from the TOML. The export exists so that:
 - making the `.ttl` the authored source of truth later is a small change, not
   a rewrite.
 
+## Explore the T-box graph
+
+![Graph of the capture T-box classes and relationships](../assets/tbox-graph.png)
+
+*generated from haikei_wiki/capture_tbox.ttl with ontology-go's ontology-viz*
+
+In a checkout of [ontology-go](https://github.com/Soypete/ontology-go), build the visualizer, then point it at the Turtle file in your herdr-wiki-plugin checkout (replace the path if the file is elsewhere):
+
+```sh
+go build -o ontology-viz ./cmd/viz/main/
+./ontology-viz -http=127.0.0.1:8088 haikei_wiki/capture_tbox.ttl
+```
+
+Only `acknowledges`, `blocks` and `part_of` declare domain and range, by design. Relating the remaining terms with SKOS broader/narrower is tracked in [issue #49](https://github.com/Soypete/herdr-wiki-plugin/issues/49). TOML is the source of truth and the Turtle file is generated; making Turtle the source of truth comes with the Go CLI ([issue #48](https://github.com/Soypete/herdr-wiki-plugin/issues/48)).
+
 ## Compared with markdown-ld
 
 [markdown-ld](https://github.com/ozekik/markdown-ld) writes RDF inside
