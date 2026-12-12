@@ -1,0 +1,294 @@
+"""Backlog type (PR 7): lifecycle open/picked_up/done/dropped, an optional
+`for:` field, organizer stamping, contradiction resolution via an owner
+decision's `answers:` link, and the audit checks (stale open backlog, cheap
+misclassification advisories, open contradictions).
+"""
+
+import json
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import pytest
+
+import haikei_wiki.cli as cli
+from haikei_wiki import organizer
+from haikei_wiki.audit import CONF_JUDGMENT, run_audit
+from haikei_wiki.capture import Capture, CaptureInbox
+from haikei_wiki.context import Provenance
+from haikei_wiki.lifecycle import page_status
+from haikei_wiki.vocabulary import STARTER_TBOX
+
+ROOT = Path(__file__).resolve().parent.parent
+STARTER = STARTER_TBOX
+
+
+def _isolate(tmp_path: Path, monkeypatch) -> Path:
+    wiki = tmp_path / "wiki"
+    wiki.mkdir()
+    (wiki / "log.md").write_text("# Wiki Log\n")
+    cfg = tmp_path / "cfg"
+    cfg.mkdir()
+    (cfg / "tbox.toml").write_text(STARTER.read_text())
+    monkeypatch.setenv("WIKI_PATH", str(wiki))
+    monkeypatch.setenv("HERDR_PLUGIN_CONFIG_DIR", str(cfg))
+    monkeypatch.setenv("HERDR_PLUGIN_STATE_DIR", str(tmp_path / "state"))
+    return wiki
+
+
+def _capture(wiki: Path, **kw) -> Path:
+    return CaptureInbox(wiki).write(
+        Capture(provenance=Provenance(), **kw),
+        __import__("haikei_wiki.vocabulary", fromlist=["load_vocabulary"]).load_vocabulary(),
+    )
+
+
+# --- backlog add / list / set ---------------------------------------------------
+
+
+def test_backlog_add_creates_pending_record(tmp_path, monkeypatch, capsys):
+    wiki = _isolate(tmp_path, monkeypatch)
+    rc = cli.main(
+        ["backlog", "add", "--title", "wire up the deploy hook",
+         "--content", "the hook is unwired", "--for", "P-0001"]
+    )
+    assert rc == 0
+    out = capsys.readouterr().out.strip()
+    path = wiki / "inbox" / Path(out).name
+    record = json.loads(path.read_text())
+    assert record["entity_type"] == "backlog"
+    assert record["backlog_status"] == "open"
+    assert record["for"] == "P-0001"
+
+
+def test_backlog_add_requires_title_and_content(tmp_path, monkeypatch):
+    _isolate(tmp_path, monkeypatch)
+    assert cli.main(["backlog", "add", "--title", "x", "--content", " "]) == 2
+
+
+def test_backlog_list_shows_pending_and_organized(tmp_path, monkeypatch, capsys):
+    wiki = _isolate(tmp_path, monkeypatch)
+    cli.main(["backlog", "add", "--title", "first item", "--content", "c1"])
+    cli.main(["backlog", "add", "--title", "second item", "--content", "c2",
+              "--for", "P-0002"])
+    organizer.organize(wiki_path=wiki)
+    cli.main(["backlog", "add", "--title", "third item", "--content", "c3"])
+    rc = cli.main(["backlog", "list"])
+    assert rc == 0
+    out = capsys.readouterr().out
+    assert "first item" in out and "second item" in out and "third item" in out
+    assert "open" in out
+    assert "for=P-0002" in out
+    assert "inbox:" in out  # pending item shown as an inbox ref
+    assert "wiki/backlog/" in out  # organized item shown as a page ref
+
+
+def test_backlog_set_pending_record(tmp_path, monkeypatch, capsys):
+    wiki = _isolate(tmp_path, monkeypatch)
+    cli.main(["backlog", "add", "--title", "an item", "--content", "c"])
+    ref = capsys.readouterr().out.strip()  # inbox path
+    rc = cli.main(["backlog", "set", ref, "picked_up"])
+    assert rc == 0
+    record = json.loads(Path(ref).read_text())
+    assert record["backlog_status"] == "picked_up"
+
+
+def test_backlog_set_organized_page(tmp_path, monkeypatch):
+    wiki = _isolate(tmp_path, monkeypatch)
+    cli.main(["backlog", "add", "--title", "page item", "--content", "c"])
+    organizer.organize(wiki_path=wiki)
+    page = wiki / "wiki" / "backlog" / "page-item.md"
+    assert page.exists()
+    assert cli.main(["backlog", "set", "wiki/backlog/page-item.md", "done"]) == 0
+    assert page_status(page) == "done"
+
+
+def test_backlog_set_rejects_unknown_state(tmp_path, monkeypatch, capsys):
+    wiki = _isolate(tmp_path, monkeypatch)
+    cli.main(["backlog", "add", "--title", "an item", "--content", "c"])
+    ref = capsys.readouterr().out.strip()
+    assert cli.main(["backlog", "set", ref, "shipped"]) == 2
+
+
+def test_backlog_set_rejects_unknown_ref(tmp_path, monkeypatch):
+    _isolate(tmp_path, monkeypatch)
+    assert cli.main(["backlog", "set", "wiki/backlog/nope.md", "done"]) == 2
+
+
+def test_backlog_list_json(tmp_path, monkeypatch, capsys):
+    wiki = _isolate(tmp_path, monkeypatch)
+    rc = cli.main(["backlog", "add", "--title", "json item", "--content", "c"])
+    assert rc == 0, capsys.readouterr().err
+    capsys.readouterr()  # drain the add's inbox path line
+    assert cli.main(["backlog", "list", "--json"]) == 0
+    items = json.loads(capsys.readouterr().out)
+    assert len(items) == 1
+    assert items[0]["status"] == "open"
+    assert items[0]["title"] == "json item"
+
+
+# --- organizer stamping -----------------------------------------------------------
+
+
+def test_organize_stamps_backlog_status(tmp_path, monkeypatch):
+    wiki = _isolate(tmp_path, monkeypatch)
+    _capture(
+        wiki,
+        title="stamped item",
+        entity_type="backlog",
+        content="c",
+        extra={"backlog_status": "picked_up"},
+    )
+    organizer.organize(wiki_path=wiki)
+    page = wiki / "wiki" / "backlog" / "stamped-item.md"
+    assert page_status(page) == "picked_up"
+
+
+def test_organize_stamps_backlog_default_open(tmp_path, monkeypatch):
+    wiki = _isolate(tmp_path, monkeypatch)
+    _capture(wiki, title="default open", entity_type="backlog", content="c")
+    organizer.organize(wiki_path=wiki)
+    assert page_status(wiki / "wiki" / "backlog" / "default-open.md") == "open"
+
+
+def test_organize_carries_for_to_frontmatter(tmp_path, monkeypatch):
+    wiki = _isolate(tmp_path, monkeypatch)
+    _capture(
+        wiki,
+        title="item with for",
+        entity_type="backlog",
+        content="c",
+        extra={"backlog_status": "open", "for": "P-0007"},
+    )
+    organizer.organize(wiki_path=wiki)
+    page = wiki / "wiki" / "backlog" / "item-with-for.md"
+    fields, _, _ = __import__(
+        "haikei_wiki.lifecycle", fromlist=["parse_frontmatter"]
+    ).parse_frontmatter(page.read_text())
+    assert fields.get("for") == "P-0007"
+    assert fields.get("status") == "open"
+
+
+def test_organize_stamps_contradiction_open(tmp_path, monkeypatch):
+    wiki = _isolate(tmp_path, monkeypatch)
+    _capture(
+        wiki,
+        title="caching fight",
+        entity_type="contradiction",
+        content="two claims disagree",
+        links=[{"predicate": "contradicts", "target": "wiki/claims/old.md"}],
+    )
+    organizer.organize(wiki_path=wiki)
+    page = wiki / "wiki" / "contradiction" / "caching-fight.md"
+    assert page.exists()
+    assert page_status(page) == "open"
+
+
+def test_answers_link_resolves_contradiction(tmp_path, monkeypatch):
+    wiki = _isolate(tmp_path, monkeypatch)
+    _capture(
+        wiki, title="caching fight", entity_type="contradiction", content="dispute"
+    )
+    organizer.organize(wiki_path=wiki)
+    page = wiki / "wiki" / "contradiction" / "caching-fight.md"
+    assert page_status(page) == "open"
+    # owner decision: an answers link to the contradiction resolves it
+    _capture(
+        wiki,
+        title="owner call",
+        entity_type="decision",
+        content="we keep the cache",
+        links=[{"predicate": "answers", "target": "wiki/contradiction/caching-fight.md"}],
+    )
+    organizer.organize(wiki_path=wiki)
+    assert page_status(page) == "resolved"
+
+
+# --- audit checks -------------------------------------------------------------------
+
+
+def _backlog_page(wiki: Path, name: str, status: str, created: datetime) -> Path:
+    d = wiki / "wiki" / "backlog"
+    d.mkdir(parents=True, exist_ok=True)
+    p = d / name
+    p.write_text(
+        "---\n"
+        f"title: {name[:-3]}\n"
+        "category: backlog\n"
+        f"created: {created.isoformat()}\n"
+        f"status: {status}\n"
+        "---\n\nbody\n"
+    )
+    return p
+
+
+def test_audit_lists_stale_open_backlog(tmp_path):
+    wiki = tmp_path / "wiki"
+    wiki.mkdir()
+    (wiki / "log.md").write_text("# Wiki Log\n")
+    old = datetime.now(timezone.utc) - timedelta(days=30)
+    _backlog_page(wiki, "old-open.md", "open", old)
+    _backlog_page(wiki, "old-done.md", "done", old)
+    fresh = datetime.now(timezone.utc)
+    _backlog_page(wiki, "fresh-open.md", "open", fresh)
+    report = run_audit(wiki, stale_days=7, extra_repo_dirs=[])
+    stale = [f for f in report.findings if f.check == "stale_open_backlog"]
+    assert len(stale) == 1
+    assert "old-open" in stale[0].page
+
+
+def test_audit_open_contradictions(tmp_path, monkeypatch):
+    wiki = _isolate(tmp_path, monkeypatch)
+    _capture(wiki, title="open fight", entity_type="contradiction", content="a")
+    _capture(wiki, title="settled fight", entity_type="contradiction", content="b")
+    organizer.organize(wiki_path=wiki)
+    _capture(
+        wiki,
+        title="the ruling",
+        entity_type="decision",
+        content="c",
+        links=[{"predicate": "answers", "target": "wiki/contradiction/settled-fight.md"}],
+    )
+    organizer.organize(wiki_path=wiki)
+    report = run_audit(wiki, extra_repo_dirs=[])
+    open_ones = [f for f in report.findings if f.check == "open_contradiction"]
+    assert len(open_ones) == 1
+    assert "open-fight" in open_ones[0].page
+    assert open_ones[0].confidence == CONF_JUDGMENT
+
+
+def test_audit_misclassification_advisory(tmp_path, monkeypatch):
+    wiki = tmp_path / "wiki"
+    wiki.mkdir()
+    (wiki / "log.md").write_text("# Wiki Log\n")
+    cfg = tmp_path / "cfg"
+    cfg.mkdir()
+    (cfg / "tbox.toml").write_text(STARTER.read_text())
+    monkeypatch.setenv("HERDR_PLUGIN_CONFIG_DIR", str(cfg))
+    d = wiki / "wiki" / "claim"
+    d.mkdir(parents=True)
+    (d / "todo-ish.md").write_text(
+        "---\ntitle: todo-ish\ncategory: claim\ncreated: 2026-12-01T00:00:00+00:00\n"
+        "---\n\nTODO: wire the deploy hook\n"
+    )
+    report = run_audit(wiki, extra_repo_dirs=[])
+    hits = [f for f in report.findings if f.check == "possible_misclassification"]
+    assert len(hits) == 1
+    assert "backlog" in hits[0].evidence
+
+
+def test_audit_no_misclassification_for_correct_types(tmp_path, monkeypatch):
+    wiki = tmp_path / "wiki"
+    wiki.mkdir()
+    (wiki / "log.md").write_text("# Wiki Log\n")
+    cfg = tmp_path / "cfg"
+    cfg.mkdir()
+    (cfg / "tbox.toml").write_text(STARTER.read_text())
+    monkeypatch.setenv("HERDR_PLUGIN_CONFIG_DIR", str(cfg))
+    d = wiki / "wiki" / "claim"
+    d.mkdir(parents=True)
+    (d / "clean.md").write_text(
+        "---\ntitle: clean\ncategory: claim\ncreated: 2026-12-01T00:00:00+00:00\n"
+        "---\n\nThe parser is pure.\n"
+    )
+    report = run_audit(wiki, extra_repo_dirs=[])
+    assert not [f for f in report.findings if f.check == "possible_misclassification"]

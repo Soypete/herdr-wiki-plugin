@@ -139,15 +139,24 @@ def apply_lifecycle_status(
     status: str,
     superseded_by: str | None = None,
     reason: str | None = None,
+    extra: dict[str, str] | None = None,
 ) -> Path:
     """Write lifecycle status into an already-existing markdown page.
 
     Organizer-visible helper: keeps frontmatter title/category/created and
-    the body, adds status (and superseded_by/reason when given)."""
+    the body, adds status (and superseded_by/reason when given). `extra`
+    carries additional frontmatter keys (e.g. a backlog item's `for:`).
+    """
     page = Path(path)
     text = page.read_text()
     page.write_text(
-        _apply_status(text, status=status, superseded_by=superseded_by, reason=reason)
+        _apply_status(
+            text,
+            status=status,
+            superseded_by=superseded_by,
+            reason=reason,
+            extra=extra,
+        )
     )
     return page
 
