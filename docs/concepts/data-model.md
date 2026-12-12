@@ -26,6 +26,16 @@ Search reads both the pages and the pending inbox, so a capture is visible to
 every other agent the moment it lands. Pending records show up marked
 `inbox:`. Search never changes anything.
 
+## Classification and record identity
+
+The owner has decided the following data model changes for the ongoing stack. A **handoff** is minutes of what was done or not done and why; a **decision** records what we chose; a **backlog** item records what someone should do later; a **plan** describes how a session will do it. Backlog items can be open, picked up, done or dropped.
+
+Agents classify at capture time using a skill generated from the T-box: definitions, `use_when`, `not_when` and examples guide the choice and are exported as SKOS. The organizer remains deterministic, without an LLM. Classifying where the work happens preserves the worker's context and lets the organizer apply consistent rules.
+
+New pages will be named by capture ID; the title is searchable metadata. Existing slug-named pages keep working through an alias map. Organize carries provenance onto pages and resolves inbox links by capture ID.
+
+See the [research on ontology-guided classification](ontology.md#research).
+
 ## One organizer writes the graph
 
 `wiki organize` is the single writer. It takes a lock, turns each inbox record
