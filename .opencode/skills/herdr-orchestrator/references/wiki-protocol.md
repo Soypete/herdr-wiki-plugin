@@ -7,14 +7,26 @@ The wiki (herdr-wiki-plugin, `wiki` CLI) is the shared, durable memory between t
 - `wiki capture` writes one atomic record to the inbox. It is visible to `wiki search` immediately (marked `inbox:`), so other agents see it right away without `organize`.
 - `wiki organize` is the single writer to the graph. A separately authorized, single-writer scheduled organizer may run `wiki organize` with a non-overlapping lock; otherwise leave it to the user. Inbox captures are searchable before organizing.
 - The vocabulary is closed. A capture with an unknown `--type` or link predicate is rejected; don't invent new ones. Adding types means editing `tbox.toml`, which is the user's call.
-- `wiki audit` is read-only. `wiki delete` is exact-match and logged — the orchestrator does not delete.
+- **Write to the wiki only through the `wiki` commands** (`capture`, `claim`, `reserve`, `release`, `supersede`, `withdraw`, plan commands). Never create or edit files under the wiki's inbox/ or wiki/ directories by hand: a hand-written record (no capture id, bare-string links, no provenance) breaks organize for every orchestrator.
+- `wiki audit` is read-only. `wiki delete page|inbox <exact>` really removes and `wiki archive page|inbox <exact>` moves to `wiki/.archive/` — both are exact-match, logged, **owner-only**. The orchestrator and workers never delete or archive; they supersede or withdraw.
 
-Types: `claim, contradiction, decision, entity, source, blocker, handoff, ack, release, contract_change, plan`
-Predicates: `derived_from, contradicts, supports, about, relates_to, answers, acknowledges, blocks`
+Types: `claim, contradiction, decision, entity, source, blocker, handoff, ack, release, contract_change, plan, backlog`
+Predicates: `derived_from, contradicts, supports, about, relates_to, answers, acknowledges, blocks, supersedes, part_of`
+
+## The four definitions (owner decisions, 2026-12-11)
+
+| Type | It is |
+|---|---|
+| `handoff` | the historical record / minutes — what was done or not, and why |
+| `decision` | what we chose |
+| `backlog` | what someone should do later (new type; status open/picked_up/done/dropped, optional `for:`) |
+| `plan` | how a session will do it |
+
+Supersede is id-driven: capture the replacing record with `--link supersedes:<capture-id or page path>` and run `wiki supersede <old> --by <new>`. No subject/title heuristics.
 
 ## Session-scoped plans
 
-Capture execution plans as `plan` records with session ID, task IDs, owner, dependencies, status, and linked decision/contract IDs. Keep durable design choices as `decision`, not `plan`. On successful completion, mark plans complete/archived and keep handoffs, decisions, and contract changes durable. On session interruption, rate limit, or crash, preserve plans as recoverable for another orchestrator; do not expire unfinished tasks solely because a session ended. `plan` requires adding it to the *installed* `tbox.toml` (the starter vocabulary is not retroactive).
+Start a plan with `wiki plan start --title T --content C [--ttl 7d] [--replace]`: it allocates a serial `P-NNNN` id, captures the plan (`plan_id`, `session`, `expires_at`, `status: active`) and binds `$HERDR_SESSION` to it. Every capture in that session then links `part_of:<P-NNNN>` automatically (resolution order: `--plan`/`--no-plan` on the capture > `WIKI_PLAN` env > session binding if active > none; an unknown id is a hard error). A second `plan start` in a bound session is refused unless `--replace`, which supersedes the old plan. Keep durable design choices as `decision`, not `plan`. On successful completion, `wiki plan complete <id>` (clears the binding); on session interruption, rate limit, or crash, preserve plans as recoverable for another orchestrator — `wiki plan status` lists active/interrupted/expired plans with open tasks; do not expire unfinished tasks solely because a session ended. If the installed vocabulary lacks `plan`/`part_of`, ask the user to run `wiki migrate vocabulary` (opt-in, never overwrites).
 
 ## Search discipline
 
@@ -49,13 +61,14 @@ When a worker captures a `contract_change`, the orchestrator finds every worker 
 
 ## Supersession
 
-There is no `supersedes` predicate in the starter vocabulary. Until the user adds one:
+The starter vocabulary has a `supersedes` predicate (migration: `wiki migrate vocabulary`). When a record replaces an older one:
 
-1. Capture a new `decision` whose title starts with `SUPERSEDES: <old title> —` and whose content says what changed and why.
-2. Link it `contradicts:<old-page-or-inbox-id>` and `derived_from:` whatever prompted the change (a blocker, a failed e2e, a contract_change).
-3. Tell affected workers directly (transient) and ask for an `ack` if the change alters their task.
+1. Capture the new record with `--link supersedes:<capture-id or page path>` — the id is the tracing record; organize resolves it and sets `status: superseded` + `superseded_by` on the target. No title heuristics.
+2. Run `wiki supersede <old> --by <new>` so the lifecycle edge exists now, not only after organize.
+3. Link `derived_from:` whatever prompted the change (a blocker, a failed e2e, a contract_change).
+4. Tell affected workers directly (transient) and ask for an `ack` if the change alters their task.
 
-Never edit or delete the old decision; the history is the point. If the user adds a `supersedes` predicate to `tbox.toml`, use it instead of `contradicts`.
+Use `supersedes`, not `contradicts`, when a newer record replaces an older one; `contradicts` is for two records that disagree and are both still live. Never edit, delete or archive the old record — supersede or withdraw keeps history; delete/archive are owner commands.
 
 ## Periodic audit
 

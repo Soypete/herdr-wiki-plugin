@@ -21,11 +21,11 @@ Keep stacks short (2–4 layers). A tall stack multiplies restack pain and revie
 - `gh stack sync` / `gh stack rebase` — restack after a lower layer changes.
 - `gh stack view` — orchestrator uses this to verify structure.
 
-Workers never run `gh stack merge`. Merging belongs to the user.
+Workers never run `gh stack merge`. After the owner approves a PR's exact head, the **worker** merges it with `gh pr merge <N> --squash --match-head-commit <sha>`, bottom of the chain first and only into the default branch. Then the orchestrator retargets the next PR (`gh pr edit <child> --base main`), which needs CI and a fresh approval on its own head before its worker merges it. Never merge a child into a parent branch that was already squash-merged: its changes land on a branch nothing uses.
 
 ## Worktrees for stacked layers
 
-Each layer's worker needs its own worktree checked out at its own branch. Create the lower layer's branch first; the upper worker's worktree branches from it. Two workers must never share a checkout.
+Each layer's worker needs its own herdr worktree workspace checked out at its own branch. Create the lower layer's branch first; the upper worker's worktree branches from it: `herdr worktree create --cwd <repo> --branch <upper> --base <lower> --label <name> --no-focus`. Two workers must never share a checkout. After a layer merges, the orchestrator removes its workspace with `herdr worktree remove --workspace <id>`; the branch stays.
 
 ## Who restacks
 
@@ -56,7 +56,7 @@ The CI guard only catches the problem after a merge has already made an open PR 
 
 1. **Track every open migration.** When a worker's PR adds a migration, record `repo, PR, migration number` in the wiki (`wiki capture --type decision --title "Migration merge order: <repo>"`, and supersede it whenever the list changes). Workers still capture their own number claims; this record is the orchestrator's ordered view.
 2. **Give the user an explicit merge order.** Whenever you list PRs for review in a repo with more than one open migration, state the order by migration number ("merge #103 (065) before #112 (066) before #111 (067)"). Never list migration PRs as "merge anytime".
-3. **Never let a lower number wait behind a higher one.** If a PR is blocked (for example, it pairs with a PR in another repo), renumber its migration above every other open migration in that repo *before* the user merges anything else. Don't leave it to be discovered after the fact.
+3. **Never let a lower number wait behind a higher one.** If a PR is blocked (for example, it pairs with a PR in another repo), renumber its migration above every other open migration in that repo *before* anything else merges. Don't leave it to be discovered after the fact.
 4. **On every merge, re-check.** When the PR watcher reports a merge in a repo, list the open PRs in that repo that add migrations. Any with a number at or below the merged one must be renumbered by their owner right away (rebase, rename, one commit, force-push). Tell the user not to merge it until it's pushed.
 
 If a migration-order failure reaches a deploy, renumber the unapplied migration above the current DB version in a small urgent PR. The old pods keep serving during a failed rolling update, so there's time.
