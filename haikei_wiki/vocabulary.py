@@ -13,6 +13,7 @@ or coerced to a default.
 
 import json
 import os
+import re
 import shutil
 import sys
 import tomllib
@@ -29,6 +30,74 @@ LEGACY_PLUGIN_ID = "haikei.wiki"
 
 class VocabularyViolation(ValueError):
     """A capture violated the closed capture vocabulary."""
+
+
+# The predicate a legacy (pre-T-box-v2) vocabulary may lack without the
+# capture failing: `part_of` was added with plan provenance, and session-bound
+# captures legitimately carry it against older tbox.toml files.
+NEVER_FATAL_PREDICATE = "part_of"
+
+
+@dataclass(frozen=True)
+class EntityType:
+    """One entity type: the old string form is `description` only.
+
+    The rich form (PR 7, T-box v2) adds `definition`, `use_when`, `not_when`
+    (naming the type to use instead) and `examples`. The TOML table form is
+
+        [entity_types.backlog]
+        description = "..."
+        definition = "..."
+        use_when = "..."
+        not_when = "You are recording a choice already made: use decision."
+        examples = ["...", "..."]
+
+    while `claim = "description"` stays valid. TTL export maps definition to
+    skos:definition, use_when and not_when to skos:scopeNote, and examples to
+    skos:example.
+    """
+
+    name: str
+    description: str = ""
+    definition: str = ""
+    use_when: str = ""
+    not_when: str = ""
+    examples: tuple = ()
+
+
+_RICH_TYPE_KEYS = ("description", "definition", "use_when", "not_when", "examples")
+
+
+def _entity_type(name: str, value) -> EntityType:
+    if isinstance(value, str):
+        return EntityType(name=name, description=value)
+    if isinstance(value, dict):
+        unknown = sorted(set(value) - set(_RICH_TYPE_KEYS))
+        if unknown:
+            raise ValueError(
+                f"entity type '{name}' has unknown key(s) {', '.join(unknown)} "
+                f"(known: {', '.join(_RICH_TYPE_KEYS)})"
+            )
+        examples = value.get("examples", [])
+        if not isinstance(examples, (list, tuple)) or not all(
+            isinstance(e, str) for e in examples
+        ):
+            raise ValueError(f"entity type '{name}': examples must be a list of strings")
+        for key in ("description", "definition", "use_when", "not_when"):
+            if not isinstance(value.get(key, ""), str):
+                raise ValueError(f"entity type '{name}': {key} must be a string")
+        return EntityType(
+            name=name,
+            description=str(value.get("description", "")),
+            definition=str(value.get("definition", "")),
+            use_when=str(value.get("use_when", "")),
+            not_when=str(value.get("not_when", "")),
+            examples=tuple(examples),
+        )
+    raise ValueError(
+        f"entity type '{name}' must be a description string or a table "
+        f"with any of {', '.join(_RICH_TYPE_KEYS)}"
+    )
 
 
 @dataclass(frozen=True)
@@ -55,6 +124,7 @@ class Vocabulary:
     descriptions: dict = field(default_factory=dict, compare=False)
     axioms: dict = field(default_factory=dict, compare=False)
     classes: dict = field(default_factory=dict, compare=False)
+    type_defs: dict = field(default_factory=dict, compare=False)
 
     def domain_violation(self, entity_type: str, predicate: str) -> str | None:
         ax = self.axioms.get(predicate)
@@ -122,12 +192,34 @@ class Vocabulary:
                     "must be one of the loaded capture vocabulary predicates' "
                     "requires an explicit predicate"
                 )
+            if (
+                predicate == NEVER_FATAL_PREDICATE
+                and predicate not in self.link_predicates
+            ):
+                # Owner decision (PR 7): part_of is never fatal. A vocabulary
+                # that predates plan provenance must not reject session-bound
+                # captures; the link is kept and `wiki migrate vocabulary`
+                # makes the predicate first-class.
+                continue
             self.check_link_predicate(predicate)
             if not link.get("target"):
                 raise VocabularyViolation(
                     f"link with predicate '{predicate}' is missing a target; "
                     "constraint 'links require a non-empty target' was violated"
                 )
+
+    def missing_part_of(self, links: list[dict]) -> bool:
+        """True when a capture carries a part_of link the vocabulary lacks.
+
+        Such a link is never fatal (see check_capture); callers use this to
+        print the one-line `wiki migrate vocabulary` hint.
+        """
+        return any(
+            isinstance(link, dict)
+            and link.get("predicate") == NEVER_FATAL_PREDICATE
+            and NEVER_FATAL_PREDICATE not in self.link_predicates
+            for link in links or []
+        )
 
 
 def config_dir() -> Path:
@@ -232,8 +324,11 @@ def load_vocabulary(path: Path | None = None) -> Vocabulary:
         name: _types(f"class {name}", members)
         for name, members in data.get("classes", {}).items()
     }
+    type_defs = {
+        name: _entity_type(name, value) for name, value in types_tbl.items()
+    }
     descriptions = {
-        **{k: str(v) for k, v in types_tbl.items()},
+        **{td.name: td.description for td in type_defs.values()},
         **{k: str(v) for k, v in preds_tbl.items()},
     }
     return Vocabulary(
@@ -242,14 +337,26 @@ def load_vocabulary(path: Path | None = None) -> Vocabulary:
         descriptions=descriptions,
         axioms=axioms,
         classes=classes,
+        type_defs=type_defs,
     )
+
+
+def _type_is_rich(td: EntityType | None) -> bool:
+    """A type carries classification metadata (vs a bare description string)."""
+    return td is not None and bool(td.definition or td.use_when or td.examples)
 
 
 def diff_vocabulary(live: Vocabulary, starter: Vocabulary) -> dict:
     """Report drift between an installed vocabulary and the shipped starter.
 
-    Read-only: migration is a human decision.
+    Read-only: migration is a human decision. Beyond missing/extra terms it
+    reports classification drift: types the starter describes richly that
+    the install still carries as a bare string (`missing_metadata`) and
+    types whose description text differs (`description_differs`). Neither is
+    auto-fixed: taking the starter's wording is an explicit opt-in
+    (`wiki migrate vocabulary --definitions`).
     """
+    both = starter.entity_types & live.entity_types
     return {
         "missing_types": sorted(starter.entity_types - live.entity_types),
         "extra_types": sorted(live.entity_types - starter.entity_types),
@@ -257,6 +364,17 @@ def diff_vocabulary(live: Vocabulary, starter: Vocabulary) -> dict:
         "extra_predicates": sorted(live.link_predicates - starter.link_predicates),
         "missing_axioms": sorted(set(starter.axioms) - set(live.axioms)),
         "missing_classes": sorted(set(starter.classes) - set(live.classes)),
+        "missing_metadata": sorted(
+            t
+            for t in both
+            if _type_is_rich(starter.type_defs.get(t))
+            and not _type_is_rich(live.type_defs.get(t))
+        ),
+        "description_differs": sorted(
+            t
+            for t in both
+            if live.descriptions.get(t, "") != starter.descriptions.get(t, "")
+        ),
     }
 
 
@@ -289,6 +407,7 @@ def export_ttl(vocab: Vocabulary) -> str:
         f"@prefix hw: <{TTL_NAMESPACE}> .",
         "@prefix owl: <http://www.w3.org/2002/07/owl#> .",
         "@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .",
+        "@prefix skos: <http://www.w3.org/2004/02/skos/core#> .",
         "",
         "hw: a owl:Ontology ;",
         '    rdfs:label "herdr wiki capture T-box"@en .',
@@ -308,6 +427,16 @@ def export_ttl(vocab: Vocabulary) -> str:
         lines.append(f'    rdfs:label "{t}"@en')
         if vocab.descriptions.get(t):
             lines.append(f"    rdfs:comment {_ttl_str(vocab.descriptions[t])}")
+        td = vocab.type_defs.get(t)
+        if td is not None:
+            if td.definition:
+                lines.append(f"    skos:definition {_ttl_str(td.definition)}")
+            if td.use_when:
+                lines.append(f"    skos:scopeNote {_ttl_str(td.use_when)}")
+            if td.not_when:
+                lines.append(f"    skos:scopeNote {_ttl_str(td.not_when)}")
+            for example in td.examples:
+                lines.append(f"    skos:example {_ttl_str(example)}")
         out.append(" ;\n".join(lines) + " .")
     out.append("")
     for p in sorted(vocab.link_predicates):
@@ -339,6 +468,52 @@ def export_ttl(vocab: Vocabulary) -> str:
     return "\n".join(out) + "\n"
 
 
+# Where the skills worker commits the generated classification guide (PR 7).
+# plan-core owns the generator; the drift test skips until the file exists.
+SKILL_MD_REL = Path("skills/claude/wiki/references/classification.md")
+
+
+def export_skill_md(vocab: Vocabulary) -> str:
+    """Render the vocabulary as the wiki skill's classification guide.
+
+    Deterministic: same vocabulary, same bytes. The skills worker commits the
+    generated file at SKILL_MD_REL (mirrored across the harness skill copies);
+    tests/test_tbox_v2.py drift-checks the committed copy against this output.
+    """
+    lines = [
+        "<!-- GENERATED from starter_tbox.toml by `wiki vocab export --skill-md`.",
+        "     Do not edit by hand: edit the TOML and regenerate. -->",
+        "",
+        "# Capture classification guide",
+        "",
+        "The capture vocabulary is CLOSED: a capture whose entity type or link",
+        "predicate is not listed here is rejected at the write boundary.",
+        "",
+    ]
+    for t in sorted(vocab.entity_types):
+        td = vocab.type_defs.get(t) or EntityType(name=t)
+        lines.append(f"## {t}")
+        lines.append("")
+        if td.description:
+            lines.append(td.description)
+            lines.append("")
+        if td.definition:
+            lines.append(f"- Definition: {td.definition}")
+        if td.use_when:
+            lines.append(f"- Use when: {td.use_when}")
+        if td.not_when:
+            lines.append(f"- Not when: {td.not_when}")
+        for example in td.examples:
+            lines.append(f"- Example: {example}")
+        lines.append("")
+    lines.append("## Link predicates")
+    lines.append("")
+    for p in sorted(vocab.link_predicates):
+        lines.append(f"- `{p}`: {vocab.descriptions.get(p, '')}")
+    lines.append("")
+    return "\n".join(lines) + "\n"
+
+
 def _toml_str(text: str) -> str:
     # JSON string escaping is valid for TOML basic strings.
     return json.dumps(text, ensure_ascii=False)
@@ -365,25 +540,75 @@ def _insert_after_header(text: str, header: str, lines: list[str]) -> str:
     return text.replace(header, header + "\n" + "\n".join(lines), 1)
 
 
-def migrate_vocabulary_text(text: str, live: Vocabulary, starter: Vocabulary) -> tuple[str, list[str]]:
+def _entity_type_table(td: EntityType) -> list[str]:
+    lines = [f"[entity_types.{td.name}]"]
+    if td.description:
+        lines.append(f"description = {_toml_str(td.description)}")
+    if td.definition:
+        lines.append(f"definition = {_toml_str(td.definition)}")
+    if td.use_when:
+        lines.append(f"use_when = {_toml_str(td.use_when)}")
+    if td.not_when:
+        lines.append(f"not_when = {_toml_str(td.not_when)}")
+    if td.examples:
+        lines.append(f"examples = {json.dumps(list(td.examples), ensure_ascii=False)}")
+    return lines
+
+
+def _remove_entity_string_line(text: str, name: str) -> str:
+    """Drop the `name = "..."` line from the [entity_types] table (used only
+    by the explicit --definitions opt-in; never by the default migration)."""
+    out = []
+    in_types = False
+    removed = False
+    for line in text.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("["):
+            in_types = stripped == "[entity_types]"
+        elif in_types and not removed and re.match(rf"^{re.escape(name)}\s*=", stripped):
+            removed = True
+            continue
+        out.append(line)
+    return "\n".join(out) + ("\n" if text.endswith("\n") else "")
+
+
+def migrate_vocabulary_text(
+    text: str, live: Vocabulary, starter: Vocabulary, *, definitions: bool = False
+) -> tuple[str, list[str]]:
     """Append starter terms the installed vocabulary lacks. Append-only.
 
-    Never rewrites or removes an existing line: custom types, custom
-    descriptions and custom axioms are kept. Returns (new_text, changes).
+    Never rewrites or removes an existing line by default: custom types,
+    custom descriptions and custom axioms are kept. New types arrive in the
+    starter's form (rich table when the starter carries classification
+    metadata). Returns (new_text, changes).
+
+    `definitions=True` is the explicit opt-in to take the starter's
+    classification for types the install still has as a bare string: their
+    string line is replaced by the starter's rich table. Types the user
+    already has in rich form are never touched, whatever their wording.
     """
     d = diff_vocabulary(live, starter)
     changes: list[str] = []
-    type_lines = [f"{t} = {_toml_str(starter.descriptions.get(t, t))}" for t in d["missing_types"]]
+    string_types = [t for t in d["missing_types"] if not _type_is_rich(starter.type_defs.get(t))]
+    rich_types = [t for t in d["missing_types"] if _type_is_rich(starter.type_defs.get(t))]
     pred_lines = [
         f"{p} = {_toml_str(starter.descriptions.get(p, p))}" for p in d["missing_predicates"]
     ]
-    text = _insert_after_header(text, "[entity_types]", type_lines)
+    text = _insert_after_header(
+        text,
+        "[entity_types]",
+        [f"{t} = {_toml_str(starter.descriptions.get(t, t))}" for t in string_types],
+    )
     text = _insert_after_header(text, "[link_predicates]", pred_lines)
     changes += [f"type {t}" for t in d["missing_types"]]
     changes += [f"predicate {p}" for p in d["missing_predicates"]]
 
     tail: list[str] = []
+    for t in rich_types:
+        tail.append("")
+        tail.extend(_entity_type_table(starter.type_defs[t]))
     if "[classes]" not in text and starter.classes:
+        tail.append("")
         tail.append("[classes]")
         for name in sorted(starter.classes):
             tail.append(f"{name} = {json.dumps(sorted(starter.classes[name]))}")
@@ -394,6 +619,17 @@ def migrate_vocabulary_text(text: str, live: Vocabulary, starter: Vocabulary) ->
         tail.append("")
         tail.append(_axiom_table(pred, starter.axioms[pred]))
         changes.append(f"axioms for {pred}")
+    if definitions:
+        take = [
+            t
+            for t in sorted(set(d["missing_metadata"]) | set(d["description_differs"]))
+            if not _type_is_rich(live.type_defs.get(t))
+        ]
+        for t in take:
+            text = _remove_entity_string_line(text, t)
+            tail.append("")
+            tail.extend(_entity_type_table(starter.type_defs[t]))
+            changes.append(f"definition for {t} (was a plain string)")
     if tail:
         text = text.rstrip("\n") + "\n\n# --- added by `wiki migrate vocabulary` ---\n" + "\n".join(tail) + "\n"
     return text, changes

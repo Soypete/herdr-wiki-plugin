@@ -35,7 +35,7 @@ from .audit import (
     run_audit,
     structural_audit,
 )
-from .capture import Capture, CaptureInbox, wiki_root
+from .capture import Capture, CaptureError, CaptureInbox, wiki_root
 from .cleanup import CleanupError, delete_inbox, delete_page
 from .context import parse_provenance, resolve_worktree
 from .lifecycle import (
@@ -673,7 +673,10 @@ def _migrate_vocabulary(args) -> int:
     text = cfg.read_text()
     try:
         new_text, changes = migrate_vocabulary_text(
-            text, load_vocabulary(cfg), load_vocabulary(STARTER_TBOX)
+            text,
+            load_vocabulary(cfg),
+            load_vocabulary(STARTER_TBOX),
+            definitions=bool(getattr(args, "definitions", False)),
         )
     except ValueError as e:
         print(f"migrate: {e}", file=sys.stderr)
@@ -693,15 +696,70 @@ def _migrate_vocabulary(args) -> int:
     return 0
 
 
+def _backlog(args) -> int:
+    """`wiki backlog add|list|set` (PR 7): the backlog entity lifecycle."""
+    from .backlog import (
+        BACKLOG_STATES,
+        BacklogError,
+        add as backlog_add,
+        list_items,
+        set_status,
+    )
+    from .vocabulary import VocabularyViolation
+
+    wiki = wiki_root()
+    if args.backlog_cmd == "add":
+        try:
+            path = backlog_add(
+                wiki,
+                title=args.title,
+                content=args.content,
+                for_ref=getattr(args, "for", "") or "",
+            )
+        except (VocabularyViolation, CaptureError) as e:
+            print(f"REJECTED: {e}", file=sys.stderr)
+            return 2
+        print(str(path))
+        organizer_mod.maybe_auto_organize(wiki)
+        return 0
+    if args.backlog_cmd == "list":
+        items = list_items(wiki)
+        if args.status:
+            items = [i for i in items if i["status"] == args.status]
+        if args.json:
+            print(json.dumps(items, indent=2))
+            return 0
+        if not items:
+            print("no backlog items")
+            return 0
+        for item in items:
+            mark = f"  for={item['for']}" if item["for"] else ""
+            print(f"{item['ref']}  {item['status']}{mark}  {item['title']}")
+        return 0
+    if args.backlog_cmd == "set":
+        try:
+            set_status(wiki, args.ref, args.state)
+        except BacklogError as e:
+            print(f"backlog set: {e}", file=sys.stderr)
+            return 2
+        print(f"{args.ref} -> {args.state}")
+        return 0
+    print("usage: wiki backlog add|list|set", file=sys.stderr)
+    return 2
+
+
 def _vocab(args) -> int:
-    from .vocabulary import STARTER_TBOX, diff_vocabulary, export_ttl
+    from .vocabulary import STARTER_TBOX, diff_vocabulary, export_skill_md, export_ttl
 
     if args.vocab_cmd == "export":
-        if not args.ttl:
-            print("vocab export: only --ttl is supported", file=sys.stderr)
+        if not args.ttl and not args.skill_md:
+            print("vocab export: only --ttl and --skill-md are supported", file=sys.stderr)
             return 2
         vocab = load_vocabulary(STARTER_TBOX if args.starter else None)
-        sys.stdout.write(export_ttl(vocab))
+        if args.skill_md:
+            sys.stdout.write(export_skill_md(vocab))
+        else:
+            sys.stdout.write(export_ttl(vocab))
         return 0
     if args.vocab_cmd == "diff":
         d = diff_vocabulary(load_vocabulary(), load_vocabulary(STARTER_TBOX))
@@ -716,6 +774,12 @@ def _vocab(args) -> int:
                 print(f"{key.replace('_', ' ')}: {', '.join(values)}")
         if any(d[k] for k in ("missing_types", "missing_predicates", "missing_axioms", "missing_classes")):
             print("run `wiki migrate vocabulary` to append what is missing")
+        elif d["missing_metadata"] or d["description_differs"]:
+            print(
+                "run `wiki migrate vocabulary --definitions` to take the "
+                "starter's classification for the string-form types "
+                "(it prints what it will change first)"
+            )
         return 0
     print("usage: wiki vocab diff|export --ttl", file=sys.stderr)
     return 2
@@ -1251,10 +1315,39 @@ def main(argv=None) -> int:
     )
     p_migrate.add_argument("migration", nargs="?", default="", help="migration name (vocabulary, plan-vocabulary, worker-capacity)")
     p_migrate.add_argument("--yes", action="store_true", help="apply without prompting")
+    p_migrate.add_argument(
+        "--definitions",
+        action="store_true",
+        help="vocabulary: take the starter's classification metadata for "
+        "types you still have as a plain string (prints what it will change)",
+    )
 
     p_vocab = sub.add_parser("vocab", help="inspect the capture T-box (diff against the starter, export Turtle)")
     p_vocab.add_argument("vocab_cmd", choices=["diff", "export"])
     p_vocab.add_argument("--ttl", action="store_true", help="export: emit an RDFS/OWL Turtle T-box")
+    p_vocab.add_argument(
+        "--skill-md",
+        action="store_true",
+        help="export: emit the wiki skill's classification guide (skills worker commits it)",
+    )
+
+    p_backlog = sub.add_parser(
+        "backlog", help="the backlog entity lifecycle (add, list, set)"
+    )
+    p_backlog.add_argument("backlog_cmd", choices=["add", "list", "set"])
+    p_backlog.add_argument("--title", help="add: item title")
+    p_backlog.add_argument("--content", help="add: item body")
+    p_backlog.add_argument(
+        "--for", dest="for", default="", metavar="REF",
+        help="add: what the item is for (e.g. a plan id)",
+    )
+    p_backlog.add_argument("--status", help="list: filter by state (open, picked_up, done, dropped)")
+    p_backlog.add_argument("--json", action="store_true", help="list: emit JSON")
+    p_backlog.add_argument("ref", nargs="?", default="", help="set: inbox:<id> or page path")
+    p_backlog.add_argument(
+        "state", nargs="?", default="",
+        help="set: open, picked_up, done or dropped",
+    )
     p_vocab.add_argument("--starter", action="store_true", help="export the shipped starter, not the installed vocabulary")
     p_vocab.add_argument("--json", action="store_true")
 
@@ -1397,6 +1490,8 @@ def main(argv=None) -> int:
         return _migrate(args)
     if args.cmd == "vocab":
         return _vocab(args)
+    if args.cmd == "backlog":
+        return _backlog(args)
     if args.cmd == "plan":
         return _plan(args)
     if args.cmd == "audit" and getattr(args, "vocabulary", False):

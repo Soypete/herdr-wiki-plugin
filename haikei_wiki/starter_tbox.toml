@@ -1,4 +1,12 @@
-# PROVISIONAL capture vocabulary for the herdr.wiki plugin.
+# The capture vocabulary (the T-box) for the herdr.wiki plugin.
+#
+# THIS FILE IS THE SOURCE OF TRUTH. haikei_wiki/capture_tbox.ttl is
+# GENERATED from it: after editing this file, regenerate with
+#
+#     wiki vocab export --ttl --starter
+#
+# and commit the result. Making Turtle the source instead is tracked in
+# issue #48.
 #
 # This is a CLOSED vocabulary: a capture whose entity type or link predicate
 # is not listed here is REJECTED at the write boundary. Nothing is normalized
@@ -6,27 +14,105 @@
 # file (in $HERDR_PLUGIN_CONFIG_DIR/tbox.toml), do not expect the plugin to
 # invent new terms.
 #
-# This file is a pure config artifact, shaped like a minimal T-box
-# (entity types + link predicates) so it can later be replaced by a proper
-# capture T-box (a new .ttl in the Soypete/ontologies repo) without changing
-# plugin code. A Turtle rendering of this file ships as capture_tbox.ttl
-# (regenerate with `wiki vocab export --ttl --starter`). It is deliberately NOT the education T-box
+# Every entity type below uses the rich classification form. Fields:
+#   description - one line, for listings and the Turtle rdfs:comment;
+#   definition  - what the thing IS (skos:definition);
+#   use_when    - when to reach for this type (skos:scopeNote);
+#   not_when    - a sentence naming the type to use instead (skos:scopeNote);
+#   examples    - 1-2 short neutral examples (skos:example).
+# The plain string form (`type = "description"`) still parses for custom
+# types; the starter itself is entirely rich.
+#
+# This file is deliberately NOT the education T-box
 # (education/TBOX_LEARNING_SOFTWARE.ttl, namespace http://soypete.tech/l2ws/),
 # which models software curricula - not wiki captures. Captures must not be
 # typed with sw: terms.
 
 [entity_types]
-source = "An immutable raw source document ingested into the wiki (raw/ + a wiki page)."
-claim = "A discrete assertion extracted from a source, conversation, or pane."
-entity = "A named thing (person, project, tool, concept) worth its own page."
-contradiction = "A recorded conflict between two claims or pages."
-decision = "A recorded decision with its context and rationale."
-plan = "A session-scoped execution plan with tasks, owners, status, and recoverable incomplete work."
-blocker = "A blocking issue that stalls the dependent task until resolved."
-handoff = "A task or claim passed from one agent or context to another."
-ack = "An acknowledgment that a handoff, request, or decision was received."
-release = "A declared release of a resource, lock, or responsibility."
-contract_change = "A change to an inter-agent contract, such as the coordination protocol."
+
+[entity_types.source]
+description = "An immutable raw source document ingested into the wiki (raw/ + a wiki page)."
+definition = "The immutable raw document a piece of knowledge came from, ingested into the wiki (raw/ plus its wiki page)."
+use_when = "A raw artifact arrived that later claims will cite as evidence."
+not_when = "You are recording an assertion drawn from the document, not the document itself: use claim."
+examples = ["the spec PDF dropped into raw/", "the transcript of a recorded design review"]
+
+[entity_types.claim]
+description = "A discrete assertion extracted from a source, conversation, or pane."
+definition = "A discrete assertion extracted from a source, a conversation, or a pane."
+use_when = "A single point worth keeping surfaced and should be citable on its own."
+not_when = "You are filing the raw document itself: use source."
+examples = ["the benchmark reports 3x throughput on Apple silicon", "kei-proxy never sees plaintext credentials"]
+
+[entity_types.entity]
+description = "A named thing (person, project, tool, concept) worth its own page."
+definition = "A named thing (a person, project, tool, or concept) worth its own page."
+use_when = "The same named thing keeps coming up and deserves one canonical page."
+not_when = "You are making an assertion about the thing rather than describing the thing: use claim."
+examples = ["kei-proxy, the governance sidecar", "the L2WS curriculum project"]
+
+[entity_types.contradiction]
+description = "A recorded conflict between two claims or pages, open until a decision answers it."
+definition = "Two records disagree right now; the conflict stays open until a decision answers it."
+use_when = "Two claims or pages conflict and the disagreement must stay visible until it is settled."
+not_when = "You have already settled the disagreement: use decision."
+examples = ["two plans claim the same repo lock", "one page says the API is stable, another says it changed"]
+
+[entity_types.decision]
+description = "What we chose, and why."
+definition = "What we chose, and why."
+use_when = "A choice was just made and its context and rationale should outlive the session."
+not_when = "You are recording a conflict that still has to be settled: use contradiction."
+examples = ["we merge the stack bottom-up with squashes", "the plugin id stays herdr.wiki"]
+
+[entity_types.plan]
+description = "How a session will do the work: tasks, owners, status, and recoverable incomplete work."
+definition = "How a session will do the work: tasks, owners, and status."
+use_when = "A session (or a longer effort) needs an execution plan others can follow and recover from."
+not_when = "You are recording what already happened instead of what will happen: use handoff."
+examples = ["this session's P-0004 with three tasks and owners", "the organize-v2 rollout plan"]
+
+[entity_types.blocker]
+description = "A blocking issue that stalls the dependent task until resolved."
+definition = "A blocking issue that stalls the dependent task until it is resolved."
+use_when = "Work is stalled now and whoever owns the dependency needs to see it."
+not_when = "The task is merely waiting to be picked up, nothing is stalled: use backlog."
+examples = ["the deploy is stalled until the credential rotates", "CI is red on the shared runner"]
+
+[entity_types.handoff]
+description = "A historical record, the minutes of a piece of work: what was done or not done, and why."
+definition = "A historical record, the minutes of a piece of work: what was done or not done, and why."
+use_when = "Work finished or stopped and the next agent or session needs the minutes to pick it up."
+not_when = "You are recording what someone should do later, not what happened: use backlog."
+examples = ["the minutes of P-0004: tasks 1-2 done, 3 left, and why we stopped", "graph search is ready for review at 010f314"]
+
+[entity_types.ack]
+description = "An acknowledgment that a handoff, request, or decision was received."
+definition = "An acknowledgment that a handoff, request, or decision was received."
+use_when = "You received a handoff, request, or decision and are confirming receipt."
+not_when = "You are the one passing the work on, not confirming receipt: use handoff."
+examples = ["received the handoff, picking up task 3", "acknowledged the merge policy"]
+
+[entity_types.release]
+description = "A declared release of a resource, lock, or responsibility."
+definition = "A declared release of a resource, lock, or responsibility."
+use_when = "Something held (a lock, a claim, a duty) was let go and others may take it."
+not_when = "You are recording that work was received rather than let go: use ack."
+examples = ["the repo lock is free", "the on-call duty moves back to the owner"]
+
+[entity_types.contract_change]
+description = "A change to an inter-agent contract, such as the coordination protocol."
+definition = "A change to an inter-agent contract, such as the coordination protocol."
+use_when = "A shared rule changed and every agent must adopt the new version."
+not_when = "You are recording the decision that caused the change: use decision."
+examples = ["handoffs now require a plan id", "captures now bind to the herdr session's plan"]
+
+[entity_types.backlog]
+description = "What someone should do later: heavier than a todo line, lighter than a plan."
+definition = "What someone should do later."
+use_when = "Something must be done eventually but not now, and it should survive the session."
+not_when = "You are recording a choice already made: use decision."
+examples = ["wire the deploy hook once the contract settles", "audit stale locks after the next release"]
 
 [link_predicates]
 derived_from = "This capture is derived from the target source/page."
@@ -46,7 +132,7 @@ part_of = "This capture belongs to the target plan (set automatically from the h
 # (`--class coordination`). Every type should belong to exactly one class.
 [classes]
 knowledge = ["source", "claim", "entity", "contradiction", "decision"]
-coordination = ["plan", "handoff", "ack", "blocker", "release", "contract_change"]
+coordination = ["plan", "handoff", "ack", "blocker", "release", "contract_change", "backlog"]
 
 # Predicate axioms. Domain and range are ADVISORY: `wiki audit` reports a
 # mismatch, the write boundary never rejects one (agents legitimately use

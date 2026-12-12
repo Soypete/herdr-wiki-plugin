@@ -215,6 +215,10 @@ def _organize_locked(inbox: CaptureInbox, vocab: Vocabulary) -> OrganizeResult:
     registry = PlanRegistry(inbox.wiki_path)
     registry.expire_overdue()
 
+    # answers links from DECISION records only; resolved after the loop so a
+    # pass builds the link graph at most once (PR 7 review)
+    decision_answers: list[dict] = []
+
     for path in inbox.pending():
         record, note = _load_record(path)
         if record is None:
@@ -267,6 +271,23 @@ def _organize_locked(inbox: CaptureInbox, vocab: Vocabulary) -> OrganizeResult:
         plan_meta = record.get("plan") or {}
         if entity_type == "plan" and plan_meta.get("plan_id"):
             _file_plan_frontmatter(page_file, registry, plan_meta)
+        # domain lifecycles (PR 7): backlog items carry their state in
+        # `backlog_status`; contradictions are open until an owner decision
+        # answers them
+        domain_status = _domain_status(entity_type, record)
+        if domain_status:
+            extra = None
+            if entity_type == "backlog" and str(record.get("for", "")).strip():
+                extra = {"for": str(record["for"]).strip()}
+            apply_lifecycle_status(page_file, status=domain_status, extra=extra)
+            log_note += f" ({domain_status})"
+        # only a DECISION resolves a contradiction (PR 7 review); collect the
+        # answers links and resolve after the loop - one graph build per pass
+        if entity_type == "decision" and any(
+            isinstance(link, dict) and link.get("predicate") == "answers"
+            for link in links
+        ):
+            decision_answers.extend(links)
         date = datetime.now().strftime("%Y-%m-%d")
         log_append(inbox.log_file, f"\n## [{date}] organize | {title} -> {rel}{log_note}")
         _move(path, processed_dir, path.name)
@@ -277,6 +298,8 @@ def _organize_locked(inbox: CaptureInbox, vocab: Vocabulary) -> OrganizeResult:
 
     # plan page sync: every registry plan's filed page mirrors the record
     # (status incl. the expiry sweep above, session, expiry) — idempotent
+    if decision_answers:
+        _resolve_contradictions(inbox.wiki_path, decision_answers)
     for rec in registry.all():
         try:
             from . import plans as plans_mod
@@ -285,6 +308,54 @@ def _organize_locked(inbox: CaptureInbox, vocab: Vocabulary) -> OrganizeResult:
         except OSError:
             continue
     return result
+
+
+def _domain_status(entity_type: str, record: dict) -> str | None:
+    """Domain lifecycle status stamped onto a filed page (PR 7).
+
+    Backlog items carry their state in `backlog_status` (default open);
+    contradictions are open until an owner decision answers them. Returns
+    None for types with no domain lifecycle.
+    """
+    from .backlog import BACKLOG_STATES, DEFAULT_STATE
+
+    if entity_type == "backlog":
+        state = str(record.get("backlog_status", "") or DEFAULT_STATE).strip()
+        return state if state in BACKLOG_STATES else DEFAULT_STATE
+    if entity_type == "contradiction":
+        return "open"
+    return None
+
+
+def _resolve_contradictions(wiki_path: Path, links: list[dict]) -> None:
+    """An owner DECISION that `answers` a contradiction resolves it (PR 7).
+
+    Called at most once per organize pass, with every answers link the pass's
+    decisions carried, so the link graph is built at most once (4k-page wikis
+    cannot afford a rebuild per record). Only decisions reach here: an ack or
+    a handoff answering something is not a settlement. The audit also
+    resolves lazily at read time, so a page filed before its answering
+    decision still reports correctly.
+    """
+    from .graph import build_graph, resolve_ref
+    from .lifecycle import apply_lifecycle_status, page_status
+
+    g = build_graph(wiki_path)
+    for link in links or []:
+        if not isinstance(link, dict) or link.get("predicate") != "answers":
+            continue
+        ref = resolve_ref(g, str(link.get("target", "")))
+        if not ref or not ref.startswith("wiki/contradiction/"):
+            continue
+        page = g.root / ref
+        if not page.is_file() or page_status(page) == "resolved":
+            continue
+        apply_lifecycle_status(page, status="resolved")
+        log_append(
+            g.root / "log.md",
+            f"\n## [{datetime.now().strftime('%Y-%m-%d')}] organize | "
+            f"contradiction {ref} -> resolved (answers link)",
+        )
 
 
 def _file_plan_frontmatter(page_file: Path, registry: PlanRegistry, plan_meta: dict) -> None:
