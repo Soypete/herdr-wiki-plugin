@@ -1,0 +1,8 @@
+title: herdr-wiki
+description: A shared, provenance-tagged wiki for herdr agent swarms
+theme: jekyll-theme-primer
+plugins:
+  - jekyll-relative-links
+relative_links:
+  enabled: true
+  collections: false

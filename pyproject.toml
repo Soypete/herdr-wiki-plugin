@@ -1,0 +1,19 @@
+[project]
+name = "haikei-wiki"
+version = "0.2.0"
+description = "Capture/organize logic for the herdr.wiki Herdr plugin"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.optional-dependencies]
+dev = ["pytest"]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["haikei_wiki"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
