@@ -18,7 +18,7 @@ environment:
 - the plan the capture belongs to, if one resolves (below);
 - the selected text, when the capture came from a selection.
 
-The planned organizer changes copy provenance onto page frontmatter, including capture ID, capture time, agent, session, plan, workspace, worktree, branch and pane. Pages are named by capture ID; titles remain metadata, and an alias map preserves old slug links.
+Organize stamps page frontmatter with `capture_id`, `captured_at` when present, and the available `agent`, `session`, `plan`, `workspace`, `worktree`, `branch` and `pane`. Workspace uses its label when available; worktrees under the home directory are stored relative to it. Older captures may have little provenance. Pages are named by capture ID, titles remain metadata, and aliases preserve old slug references; `inbox:<id>` still resolves after filing.
 
 That turns "hold the deploy" into a record you can check: which agent said
 it, from which worktree, as part of which plan.
@@ -56,7 +56,7 @@ When a capture runs, the plan is resolved in this order. The first match wins:
 
 Related commands: `wiki plan bind <id>`, `wiki plan unbind`,
 `wiki plan show P-0042` (lists the handoffs, blockers, claims and acks that
-are `part_of` the plan) and `wiki search --plan P-0042`.
+are `part_of` the plan) and `wiki search "handoff" --plan P-0042`.
 
 ## Plan lifecycle and expiry
 
@@ -105,11 +105,11 @@ wrong one corrupts the history:
   right. It's symmetric. A `contradiction` record is an open question for a
   human, not a replacement.
 
-The planned id-driven supersede flow records a `supersedes:<capture-id|page-path>` link. Organize resolves that link and sets the target's status and `superseded_by`; it does not infer replacements from titles or subjects.
+The id-driven supersede flow records a `supersedes:<capture-id|page-path>` link. Organize resolves that link and sets the target's status and `superseded_by`; it does not infer replacements from titles or subjects.
 
 ## Delete and archive
 
-The owner has decided on two owner-only commands: `wiki delete` really removes the specified record, while `wiki archive` moves pages to `wiki/.archive/` and inbox records to `inbox/archived/`, so they can be restored. These changes are part of the ongoing stack. Agents use supersede or withdraw instead. `wiki plan archive` is the separate plan lifecycle operation.
+Owner-only `wiki delete page <path>` removes a page; `wiki delete inbox <id>` moves the record to `inbox/deleted/`. Owner-only `wiki archive page <path>` moves a page to `.archive/` under the wiki root, and `wiki archive inbox <id>` moves a record to `inbox/archived/`. Use `wiki restore <path-or-id>` to restore an archived item. Agents use supersede or withdraw instead. `wiki plan archive` is the separate plan lifecycle operation.
 
 ## Closing out a PR
 
@@ -123,8 +123,7 @@ Handoffs are point-in-time. When a PR merges or closes, the worker:
 
 ## Audit
 
-`wiki audit` is read-only. It finds orphans, broken links, stale inbox
-records, PRs that merged while a handoff still says open, dead branches,
-resolved blockers, expired plans and handoffs with no plan. Its findings feed
+`wiki audit` is read-only. It finds PRs that merged while a handoff still says open, dead branches,
+resolved blockers, expired plans and handoffs with no plan. `wiki audit --structural` finds orphans, broken links and stale inbox records. Its findings feed
 supersede and withdraw work. The [wiki hygiene](../wiki-hygiene.md) guide
 walks through a real cleanup.

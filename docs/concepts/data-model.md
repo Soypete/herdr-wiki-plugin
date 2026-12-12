@@ -28,11 +28,11 @@ every other agent the moment it lands. Pending records show up marked
 
 ## Classification and record identity
 
-The owner has decided the following data model changes for the ongoing stack. A **handoff** is minutes of what was done or not done and why; a **decision** records what we chose; a **backlog** item records what someone should do later; a **plan** describes how a session will do it. Backlog items can be open, picked up, done or dropped.
+A **handoff** is minutes of what was done or not done and why; a **decision** records what we chose; a **backlog** item records what someone should do later; a **plan** describes how a session will do it. Backlog items can be open, picked up, done or dropped.
 
-Agents classify at capture time using a skill generated from the T-box: definitions, `use_when`, `not_when` and examples guide the choice and are exported as SKOS. The organizer remains deterministic, without an LLM. Classifying where the work happens preserves the worker's context and lets the organizer apply consistent rules.
+Agents classify at capture time using T-box definitions, `use_when`, `not_when` and examples. The CLI can export a classification guide and SKOS vocabulary from the T-box. The organizer remains deterministic, without an LLM. Classifying where the work happens preserves the worker's context and lets the organizer apply consistent rules.
 
-New pages will be named by capture ID; the title is searchable metadata. Existing slug-named pages keep working through an alias map. Organize carries provenance onto pages and resolves inbox links by capture ID.
+New pages are named by capture ID; the title is searchable metadata. Existing slug-named pages remain in place and aliases keep old slug references resolving. Organize carries available provenance onto pages, and `inbox:<id>` references continue to resolve after filing. Earlier captures may have little provenance.
 
 See the [research on ontology-guided classification](ontology.md#research).
 
@@ -43,8 +43,7 @@ into a page under `wiki/<type>/`, updates the index, appends to the log, and
 moves the record to `inbox/processed/` (or `inbox/rejected/` with a reason).
 It runs when a human asks, on a schedule (launchd every 15 minutes on the
 owner's machine), or optionally after captures when
-`[organize] auto = true` is set in `wiki.toml`. A lock collision is a silent
-skip: someone else is already organizing.
+`auto = true` is set under `[organize]` in the plugin config directory’s `wiki.toml`. In the default `on-capture` mode a detached pass starts when pending captures reach `min_pending` (default 5). A lock collision skips the pass and is logged. See [configuration](../reference.md#automatic-organization).
 
 ```mermaid
 flowchart LR

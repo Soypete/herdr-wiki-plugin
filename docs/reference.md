@@ -73,17 +73,31 @@ ln -s "$(pwd)/bin/wiki" ~/.local/bin/wiki
 Then the commands are:
 
 ```
-wiki search <query> [--top-k N] [--no-inbox] [--json]
+wiki search <query> [--top-k N] [--no-inbox] [--json] [--expand N] [--status STATUS] [--plan PLAN]
 wiki inbox [--json]
 wiki stats
 wiki capture --title T --type T --content C [--link p:t ...]
 wiki organize
-wiki audit [--json] [--stale-days N] [--structural]
+wiki audit [--json] [--stale-days N] [--structural] [--vocabulary]
+wiki graph <ref> [--depth N] [--json]
+wiki backlog add --title T --content C [--for REF]
+wiki backlog list [--status STATE] [--json]
+wiki backlog set <ref> <state>
+wiki plan start --title T --content C [--ttl 7d]
+wiki plan bind P-0042 [--session SESSION]
+wiki plan extend P-0042 --by 3d
+wiki plan show P-0042 [--json]
+wiki archive page <path>
+wiki archive inbox <id>
+wiki restore <path-or-id>
+wiki vocab diff [--json]
+wiki vocab export --ttl [--starter]
+wiki migrate vocabulary [--yes] [--definitions]
 wiki delete page <path>
 wiki delete inbox <id>
 ```
 
-`wiki inbox [--json]` lists pending captures, newest first. For all commands and options, run `wiki --help` or `wiki <command> --help`. The plan ID commands, vocabulary export, and archive command described in the concept guides arrive with the pending plan-core stack; consult your installed version's help. Python 3.11 or later is required.
+`wiki inbox [--json]` lists pending captures, newest first. Search can expand results by link hops, filter lifecycle status, or restrict results to a plan. `wiki graph <ref>` traverses links from a page or `inbox:<id>`. Backlog states are `open`, `picked_up`, `done` and `dropped`. Archive, restore and delete are owner-only; agents supersede or withdraw. For all commands and options, run `wiki --help` or `wiki <command> --help`. Python 3.11 or later is required.
 
 ### Per-agent skills
 
@@ -132,10 +146,11 @@ You have a `wiki` command for a personal LLM-Wiki knowledge base.
 - Capture a durable finding:
   `wiki capture --title "..." --type claim --content "..."`
 - `--type` ∈ {claim, contradiction, decision, entity, source, blocker,
-  handoff, ack, release, contract_change}; link `predicate` ∈ {derived_from,
-  contradicts, supports, about, relates_to, answers, acknowledges, blocks}.
+  handoff, ack, release, contract_change, plan, backlog}; link `predicate` ∈ {derived_from,
+  contradicts, supports, about, relates_to, answers, acknowledges, blocks,
+  supersedes, part_of}.
 - Captures land in an inbox; do not edit wiki pages directly. Search never
-  changes the inbox — only a human's `wiki organize` does.
+  changes the inbox — `wiki organize` does, manually or automatically when configured.
 ```
 
 This needs no skill/plugin mechanism — the agent sees the commands in its
@@ -157,7 +172,7 @@ wiki audit --structural --stale-days 14
 
 ## Delete: remove a page or inbox record (exact match only)
 
-`wiki delete` removes an exact wiki page or inbox record. Safety:
+`wiki delete` removes an exact wiki page or moves an inbox record out of the active inbox. It is owner-only. Safety:
 - Requires an exact path or id — no glob/regex patterns.
 - All deletions are logged in `log.md`.
 - Inbox records are moved to `inbox/deleted/` (not permanently removed).
@@ -182,27 +197,49 @@ herdr plugin config-dir herdr.wiki
 
 For migration instructions, see the [README migration guide](https://github.com/Soypete/herdr-wiki-plugin#migrating-from-haikeiwiki).
 
+### Automatic organization
+
+In `$HERDR_PLUGIN_CONFIG_DIR/wiki.toml`, set:
+
+```toml
+[organize]
+auto = true
+mode = "on-capture"
+min_pending = 5
+```
+
+In `on-capture` mode a detached pass starts when the pending count reaches the threshold. The default is `auto = false`. In `interval` mode captures do not trigger a pass; run `wiki organize --daemon` under a supervisor, using `[organize] interval` (default `"15m"`) or `--interval SECONDS`.
+
 ### The closed capture vocabulary
 
 Entity types and link predicates are enforced at the write boundary from
 `tbox.toml`. A capture whose type or predicate is not in the file is
 **rejected** with the violated constraint named — nothing is normalized or
-coerced to a default. The organizer only proposes types from the loaded
-vocabulary; it never invents new ones.
+coerced to a default. Captures use types from the loaded vocabulary; the organizer files them deterministically.
 
 Starter entity types: `source`, `claim`, `entity`, `contradiction`,
-`decision`, `blocker`, `handoff`, `ack`, `release`, `contract_change`.
+`decision`, `blocker`, `handoff`, `ack`, `release`, `contract_change`, `plan`, `backlog`.
 Starter link predicates: `derived_from`, `contradicts`, `supports`, `about`,
-`relates_to`, `answers`, `acknowledges`, `blocks`.
+`relates_to`, `answers`, `acknowledges`, `blocks`, `supersedes`, `part_of`.
 
-The file is a pure config artifact, shaped like a minimal T-box, so it can
-later be replaced by a proper capture T-box (a `.ttl`) without changing plugin
-code. To add a type or predicate, edit `tbox.toml` — that is a human decision.
+The file is a pure config artifact shaped like a minimal T-box. Optional
+`[classes]` and `[predicate_axioms.*]` tables add class groupings and
+domain, range and inverse axioms. Domain and range are advisory, and
+`wiki audit --vocabulary` reports mismatches. `wiki vocab export --ttl` renders
+the vocabulary as RDFS/OWL Turtle; the starter's rendering ships as
+`haikei_wiki/capture_tbox.ttl`. To add a type or predicate, edit `tbox.toml`
+— that is a human decision. `wiki vocab diff` shows drift from the starter,
+and `wiki migrate vocabulary` appends missing starter terms (append-only,
+opt-in).
 
 > Note: `vocabulary.py` seeds `$HERDR_PLUGIN_CONFIG_DIR/tbox.toml` from
 > `starter_tbox.toml` only on first run and never overwrites an existing file.
 > If your live config dir already has a `tbox.toml`, edit that file (not the
 > starter) to pick up new types/predicates.
+
+### Upgrading the vocabulary
+
+An existing install keeps its own `tbox.toml`; upgrading does not replace it. Run `wiki vocab diff`, then `wiki migrate vocabulary` to preview missing starter entries, including `backlog`, `part_of` and `supersedes`. Apply the preview with `wiki migrate vocabulary --yes`. The default migration appends missing types, predicates, classes and axioms without rewriting existing entries. To also take starter classification metadata for existing plain-string types, preview `wiki migrate vocabulary --definitions`, then apply with `wiki migrate vocabulary --definitions --yes`; this opt-in can replace their descriptions. A missing installed vocabulary is an error.
 
 ## Provenance
 
@@ -238,4 +275,3 @@ skills/                  # skills for other agents
   codex/                 # Codex plugin + local marketplace
 tests/                   # pytest suite
 ```
-

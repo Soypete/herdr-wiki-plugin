@@ -29,6 +29,6 @@ That provenance matters when the note changes what an agent does. A rollout deci
 herdr plugin install Soypete/herdr-wiki-plugin
 ```
 
-Herdr Wiki requires Herdr 0.7.5 or later, Python 3.10 or later, and a wiki directory. The default is `~/code/wiki`; set `WIKI_PATH` to use another location. The plugin has no runtime Python dependencies.
+Herdr Wiki requires Herdr 0.7.5 or later, Python 3.11 or later, and a wiki directory. The default is `~/code/wiki`; set `WIKI_PATH` to use another location. The plugin has no runtime Python dependencies.
 
 The 19x is the joke. The bonus output comes from not making every new session rediscover the same decisions. Capture it once, point the next worker to it, and keep going in another harness when this session runs out of credits. That’s a pretty good deal for a wiki you can reach from a terminal pane.

@@ -65,11 +65,11 @@ reject them. Inverses are used for graph traversal and backlinks.
 Changing the vocabulary is a human decision. Agents propose, the owner edits
 `tbox.toml`. `wiki vocab diff` shows how a live file has drifted from the
 starter, and `wiki migrate vocabulary` appends missing starter terms. It's
-opt-in and never overwrites.
+opt-in; its default mode never overwrites existing entries.
 
 ## Capture classification
 
-The owner has chosen to generate the agent classification skill from the T-box. Each type will have a definition, `use_when`, `not_when` and examples, exported as SKOS. Agents choose a type at capture time, when they have the work's context; organize remains deterministic. A handoff records what was done or not and why; a decision records what we chose; a backlog item records what someone should do later; a plan describes how a session will do it. This is an ongoing stack of changes.
+Use `wiki vocab export --skill-md` to generate an agent classification guide from the T-box. Each starter type has a definition, `use_when`, `not_when` and examples, exported as SKOS. Agents choose a type at capture time, when they have the work's context; organize remains deterministic. A handoff records what was done or not and why; a decision records what we chose; a backlog item records what someone should do later; a plan describes how a session will do it.
 
 ### Research
 
@@ -104,11 +104,11 @@ and a test fails if it drifts from the TOML. The export exists so that:
 
 *generated from haikei_wiki/capture_tbox.ttl with ontology-go's ontology-viz*
 
-In a checkout of [ontology-go](https://github.com/Soypete/ontology-go), build the visualizer, then point it at the Turtle file in your herdr-wiki-plugin checkout (replace the path if the file is elsewhere):
+In a checkout of [ontology-go](https://github.com/Soypete/ontology-go), build the visualizer, then set a local listen address and point it at the Turtle file in your herdr-wiki-plugin checkout (replace the path if the file is elsewhere):
 
 ```sh
 go build -o ontology-viz ./cmd/viz/main/
-./ontology-viz -http=127.0.0.1:8088 haikei_wiki/capture_tbox.ttl
+./ontology-viz -http='<listen-address>' haikei_wiki/capture_tbox.ttl
 ```
 
 Only `acknowledges`, `blocks` and `part_of` declare domain and range, by design. Relating the remaining terms with SKOS broader/narrower is tracked in [issue #49](https://github.com/Soypete/herdr-wiki-plugin/issues/49). TOML is the source of truth and the Turtle file is generated; making Turtle the source of truth comes with the Go CLI ([issue #48](https://github.com/Soypete/herdr-wiki-plugin/issues/48)).

@@ -50,7 +50,7 @@ wiki search "commit and pr shape"                 # read before you work
 wiki plan start --title "docs site" --content "..."   # one plan per herdr session
 wiki capture --type handoff --title "docs: PR open" --content "..."
 wiki organize                                     # fold the inbox into pages
-wiki audit                                        # find stale and broken records
+wiki audit                                        # find stale coordination records
 ```
 
 ## Concepts
