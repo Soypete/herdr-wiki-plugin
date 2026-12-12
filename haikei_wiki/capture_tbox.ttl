@@ -3,6 +3,7 @@
 @prefix hw: <https://soypete.github.io/herdr-wiki-plugin/ns/capture#> .
 @prefix owl: <http://www.w3.org/2002/07/owl#> .
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
 
 hw: a owl:Ontology ;
     rdfs:label "herdr wiki capture T-box"@en .
@@ -14,6 +15,15 @@ hw:Ack a owl:Class ;
     rdfs:subClassOf hw:Coordination ;
     rdfs:label "ack"@en ;
     rdfs:comment "An acknowledgment that a handoff, request, or decision was received."@en .
+hw:Backlog a owl:Class ;
+    rdfs:subClassOf hw:Coordination ;
+    rdfs:label "backlog"@en ;
+    rdfs:comment "A small piece of work parked for later; heavier than a todo line, lighter than a plan."@en ;
+    skos:definition "An open item of work that nobody is executing yet, kept so it is not lost."@en ;
+    skos:scopeNote "Something must be done eventually but not now, and it should survive the session."@en ;
+    skos:scopeNote "decision"@en ;
+    skos:example "wire the deploy hook once the contract settles"@en ;
+    skos:example "audit stale locks after the next release"@en .
 hw:Blocker a owl:Class ;
     rdfs:subClassOf hw:Coordination ;
     rdfs:label "blocker"@en ;

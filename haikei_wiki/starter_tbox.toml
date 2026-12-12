@@ -28,6 +28,16 @@ ack = "An acknowledgment that a handoff, request, or decision was received."
 release = "A declared release of a resource, lock, or responsibility."
 contract_change = "A change to an inter-agent contract, such as the coordination protocol."
 
+# T-box v2 rich form: a table instead of a plain description string. Fields:
+# definition, use_when, not_when (naming the type to use instead), examples.
+# The plain string form stays valid for every other type.
+[entity_types.backlog]
+description = "A small piece of work parked for later; heavier than a todo line, lighter than a plan."
+definition = "An open item of work that nobody is executing yet, kept so it is not lost."
+use_when = "Something must be done eventually but not now, and it should survive the session."
+not_when = "decision"
+examples = ["wire the deploy hook once the contract settles", "audit stale locks after the next release"]
+
 [link_predicates]
 derived_from = "This capture is derived from the target source/page."
 contradicts = "This claim or page contradicts the target."
@@ -46,7 +56,7 @@ part_of = "This capture belongs to the target plan (set automatically from the h
 # (`--class coordination`). Every type should belong to exactly one class.
 [classes]
 knowledge = ["source", "claim", "entity", "contradiction", "decision"]
-coordination = ["plan", "handoff", "ack", "blocker", "release", "contract_change"]
+coordination = ["plan", "handoff", "ack", "blocker", "release", "contract_change", "backlog"]
 
 # Predicate axioms. Domain and range are ADVISORY: `wiki audit` reports a
 # mismatch, the write boundary never rejects one (agents legitimately use
