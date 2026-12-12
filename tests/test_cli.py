@@ -1,7 +1,10 @@
 """CLI + opencode skill: the agent-context lookup path (search/capture)."""
 
 import json
+import os
 import re
+import subprocess
+import sys
 from pathlib import Path
 
 import haikei_wiki.cli as cli
@@ -132,3 +135,103 @@ def test_opencode_config_allows_expected_skills():
     )
     # minimal + scoped: no unrelated skill permissions are introduced
     assert set(skills) == {"wiki", "herdr-orchestrator", "worker-git-identity"}
+
+
+# --- subprocess-level CLI (L2 graph/search surface) --------------------------
+
+
+def _run_cli(wiki: Path, cfg: Path, *args: str):
+    env = dict(os.environ)
+    env["WIKI_PATH"] = str(wiki)
+    env["HERDR_PLUGIN_CONFIG_DIR"] = str(cfg)
+    return subprocess.run(
+        [sys.executable, "-m", "haikei_wiki", *args],
+        capture_output=True,
+        text=True,
+        env=env,
+        cwd=ROOT,
+    )
+
+
+def test_cli_search_expand_subprocess(tmp_path, monkeypatch):
+    wiki = _isolate(tmp_path, monkeypatch)
+    assert cli.main(["plan", "start", "--title", "ship v2", "--content", "plan body", "--no-bind"]) == 0
+    assert cli.main(
+        ["capture", "--title", "cap one", "--type", "claim", "--content", "unique zebra body", "--link", "part_of:P-0001"]
+    ) == 0
+    assert cli.main(["organize"]) == 0
+
+    cfg = tmp_path / "cfg"
+    proc = _run_cli(wiki, cfg, "search", "zebra", "--expand", "1", "--json")
+    assert proc.returncode == 0, proc.stderr
+    payload = json.loads(proc.stdout)
+    row = next(r for r in payload["results"] if r["path"].endswith("cap-one.md"))
+    assert any(
+        l["path"] == "wiki/plan/p-0001-ship-v2.md" and l["via"] == "part_of"
+        for l in row["links"]
+    )
+
+
+def test_cli_graph_subprocess(tmp_path, monkeypatch):
+    wiki = _isolate(tmp_path, monkeypatch)
+    page = wiki / "wiki" / "handoff" / "hop-a.md"
+    page.parent.mkdir(parents=True)
+    page.write_text("# a\n\n## Links\n\n- relates_to: [[decision/hop-b]]\n")
+    other = wiki / "wiki" / "decision" / "hop-b.md"
+    other.parent.mkdir(parents=True)
+    other.write_text("# b\n")
+
+    cfg = tmp_path / "cfg"
+    proc = _run_cli(wiki, cfg, "graph", "wiki/handoff/hop-a.md", "--depth", "1", "--json")
+    assert proc.returncode == 0, proc.stderr
+    payload = json.loads(proc.stdout)
+    assert payload["root"] == "wiki/handoff/hop-a.md"
+    assert payload["nodes"] == [
+        {"ref": "wiki/decision/hop-b.md", "title": "b", "depth": 1, "via": "relates_to"}
+    ]
+
+    proc = _run_cli(wiki, cfg, "graph", "wiki/handoff/nope.md")
+    assert proc.returncode == 2
+    assert "unknown graph root" in proc.stderr
+
+
+def test_cli_search_plan_filter_and_expand_on_inbox_subprocess(tmp_path, monkeypatch):
+    wiki = _isolate(tmp_path, monkeypatch)
+    assert cli.main(["plan", "start", "--title", "ship v2", "--content", "plan body", "--no-bind"]) == 0
+    assert cli.main(
+        ["capture", "--title", "in plan", "--type", "claim", "--content", "zebra in plan", "--plan", "P-0001"]
+    ) == 0
+    assert cli.main(
+        ["capture", "--title", "outside plan", "--type", "claim", "--content", "zebra outside", "--link", "part_of:P-0002"]
+    ) == 0
+    # a pending request -> fix pair linked with answers:...
+    assert cli.main(
+        ["capture", "--title", "the request", "--type", "blocker", "--content", "please handle this"]
+    ) == 0
+    req_id = ""
+    for record_path in sorted((wiki / "inbox").glob("*.json")):
+        record = json.loads(record_path.read_text())
+        if record["title"] == "the request":
+            req_id = record["id"]
+    assert req_id
+    assert cli.main(
+        ["capture", "--title", "the fix", "--type", "handoff", "--content", "handled by me", "--link", f"answers:inbox:{req_id}"]
+    ) == 0
+
+    # pending records stay pending: --plan filters them without organize
+    cfg = tmp_path / "cfg"
+    proc = _run_cli(wiki, cfg, "search", "zebra", "--plan", "P-0001", "--json")
+    assert proc.returncode == 0, proc.stderr
+    rows = json.loads(proc.stdout)["results"]
+    assert [r["source"] for r in rows] == ["inbox"]
+    assert rows[0]["path"].startswith("inbox:")
+
+    # expand over pending records: the answering handoff reaches the request
+    proc = _run_cli(wiki, cfg, "search", "handled", "--expand", "1", "--json")
+    assert proc.returncode == 0, proc.stderr
+    payload = json.loads(proc.stdout)
+    linked = [
+        r for r in payload["results"]
+        if any(l["via"] == "answers" for l in r.get("links", []))
+    ]
+    assert len(linked) == 1
