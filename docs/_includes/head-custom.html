@@ -1,0 +1,14 @@
+<!-- Render ```mermaid fenced blocks on GitHub Pages (github.com renders them natively). -->
+<script type="module">
+  import mermaid from "https://cdn.jsdelivr.net/npm/mermaid@11.4.1/dist/mermaid.esm.min.mjs";
+  document.addEventListener("DOMContentLoaded", async () => {
+    for (const block of document.querySelectorAll(".language-mermaid")) {
+      const pre = document.createElement("pre");
+      pre.className = "mermaid";
+      pre.textContent = block.textContent;
+      block.replaceWith(pre);
+    }
+    mermaid.initialize({ startOnLoad: false });
+    await mermaid.run({ querySelector: "pre.mermaid" });
+  });
+</script>
