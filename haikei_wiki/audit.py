@@ -18,6 +18,10 @@ Checks, strongest signal first:
                        "Blocks PR N" is now merged/closed
   6. contradicted    - two pages on the same subject reaching different conclusions
                        (NEEDS JUDGMENT only; never ranked high)
+  7. expired_plans   - a registry plan past its TTL with open tasks; supersede
+                       it or `wiki plan extend` it
+  8. handoffs_without_plan - a handoff with no `part_of` plan link (advisory;
+                       capture handoffs with --plan or bind the session)
 
 `gh` is optional. When it is unavailable or unauthenticated, checks 3 and the
 PR half of 5 degrade to a weaker signal (no PR findings) rather than erroring.
@@ -1112,6 +1116,90 @@ def _check_contradictions(pages):
 # ---------------------------------------------------------------------------
 
 
+def _check_expired_plans(wiki_path: Path) -> list:
+    """Registry plans past their TTL that still have open tasks."""
+    from .plans import takeover as _plans_takeover
+    from .plan_registry import EXPIRED
+
+    try:
+        rows = _plans_takeover(wiki_path)
+    except Exception:
+        return []
+    findings = []
+    for row in rows:
+        if row.get("status") != EXPIRED:
+            continue
+        open_count = len(row.get("open_tasks") or [])
+        label = row.get("plan_id") or row.get("page") or "unknown plan"
+        findings.append(
+            Finding(
+                page=f"plans/{row['plan_id']}" if row.get("plan_id") else str(row.get("page") or ""),
+                category="plan",
+                check="expired_plans",
+                confidence=CONF_LIKELY,
+                evidence=(
+                    f"plan {label} expired {row.get('expires_at') or 'unknown'} "
+                    f"with {open_count} open task(s); supersede it or `wiki plan extend`"
+                ),
+            )
+        )
+    return findings
+
+
+def _check_handoffs_without_plan(wiki_path: Path, pages) -> list:
+    """Handoffs with no part_of plan link (pages + pending inbox records)."""
+    findings = []
+    for page in pages:
+        try:
+            text = page.read_text()
+        except OSError:
+            continue
+        if _frontmatter(text).get("category") != "handoff":
+            continue
+        if re.search(r"part_of\s*:\s*\[\[", text):
+            continue
+        findings.append(
+            Finding(
+                page=_rel(wiki_path, page),
+                category="handoff",
+                check="handoffs_without_plan",
+                confidence=CONF_JUDGMENT,
+                evidence=(
+                    "no part_of plan link; capture handoffs with --plan "
+                    "or bind the session"
+                ),
+            )
+        )
+    inbox_dir = Path(wiki_path) / "inbox"
+    if inbox_dir.is_dir():
+        for record_path in sorted(inbox_dir.glob("*.json")):
+            try:
+                record = json.loads(record_path.read_text())
+            except (OSError, json.JSONDecodeError):
+                continue
+            if record.get("entity_type") != "handoff":
+                continue
+            links = record.get("links") or []
+            if any(
+                isinstance(link, dict) and link.get("predicate") == "part_of"
+                for link in links
+            ):
+                continue
+            findings.append(
+                Finding(
+                    page=f"inbox:{record.get('id', record_path.stem)}",
+                    category="handoff",
+                    check="handoffs_without_plan",
+                    confidence=CONF_JUDGMENT,
+                    evidence=(
+                        "no part_of plan link; capture handoffs with --plan "
+                        "or bind the session"
+                    ),
+                )
+            )
+    return findings
+
+
 def run_audit(
     wiki_path,
     repos=None,
@@ -1140,6 +1228,8 @@ def run_audit(
     findings += _check_unresolved_claims(pages, stale_days, now)
     findings += _check_resolved_blockers(pages, gh)
     findings += _check_contradictions(pages)
+    findings += _check_expired_plans(wiki_path)
+    findings += _check_handoffs_without_plan(wiki_path, pages)
 
     checks = {}
     for f in findings:

@@ -4,6 +4,24 @@
 
 ### Added
 
+- **Graph search (PR 2).** `haikei_wiki/graph.py` builds a typed link graph
+  over the wiki (pages + inbox/processed records), with wikilink and
+  predicate edges, cycle-safe BFS and inbox/P-NNNN/stem ref resolution.
+  `wiki graph <ref> [--depth N] [--json]` walks it from any node;
+  `explain_path` now counts real inbound hops (how coordination reached a
+  page: request -> decision -> page) instead of always reporting zero — a
+  zero-hop result means the page is an orphan worth linking from the
+  coordination graph. `wiki search --expand N` adds the nodes within N
+  link-hops of each hit (`via <predicate>`), `--type`/`--status` filter by
+  entity type and lifecycle status (unstamped inbox records report
+  `pending`; unstamped plan pages count as `active`, the same rule
+  `wiki plan status` applies), and `--plan P-0001` keeps only records
+  filed under that plan (works on pending inbox records too, without
+  organize). Filters run before the top_k cut: a filtered query scores
+  the whole index, so a rare type is never truncated away. `wiki audit`
+  gained two checks: `expired_plans` (past-TTL plans with open tasks) and
+  `handoffs_without_plan` (advisory; handoffs with no `part_of` link).
+
 - **Plan provenance (PR 1).** `wiki plan start --title T --content C
   [--ttl 7d] [--replace]` hands out a serial plan id (`P-0001`), binds the
   current herdr session to it and captures the plan with `plan_id`,
