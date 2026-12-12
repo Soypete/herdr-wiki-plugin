@@ -11,10 +11,12 @@ You have a `wiki` command for a personal LLM-Wiki knowledge base. It prints
 results to stdout, so run it and read the output.
 
 - **Before answering** about a topic, search for prior notes/claims:
-  `wiki search <query> [--top-k N] [--no-inbox] [--json]`
+  `wiki search <query> [--top-k N] [--no-inbox] [--json] [--type T] [--since 24h] [--repo owner/name]`
   Search includes pending inbox records (another agent's unorganized
   captures) by default, marked `inbox:`; pass `--no-inbox` to see only
-  settled wiki pages.
+  settled wiki pages. Add `--expand N` to pull in linked neighbours of hits.
+- **What a record connects to** (supersedes, part_of, blocks, answers):
+  `wiki graph <page> [--depth N]`.
 - **When you learn something durable**, capture it:
   `wiki capture --title "..." --type claim --content "..." [--link predicate:target]`
 - **Before writing code**, search for the conventions that bind the work and
@@ -29,8 +31,14 @@ results to stdout, so run it and read the output.
   `wiki organize`
 - **Audit wiki health** (find orphans, broken links, stale inbox, unindexed
   pages, empty pages): `wiki audit [--json] [--stale-days N]`
-- **Delete a wiki page or inbox record** (exact match required — no globbing):
-  `wiki delete page <path>` or `wiki delete inbox <id>`
+- **Plans:** `wiki plan start --title T --content C [--ttl 7d] [--replace]`
+  allocates a `P-NNNN` id and binds the session; captures in that session link
+  `part_of:<P-NNNN>` automatically. `wiki plan status` lists active/interrupted
+  plans with open tasks (the takeover surface).
+- **Delete or archive a wiki page or inbox record** (exact match required —
+  no globbing) — **owner-only commands, never run them yourself**:
+  `wiki delete page|inbox <exact>` really removes; `wiki archive` moves to
+  `wiki/.archive/`. Agents supersede or withdraw instead.
 - **PR closeout** — when a PR you worked on merges or closes (or you stop
   working on it), close out your wiki records before the pane closes (wiki
   decision "PR closeout protocol", 2026-11-15):
@@ -43,19 +51,32 @@ results to stdout, so run it and read the output.
     blockers the merge resolves; `wiki release` every claim and reservation
     you hold.
   - Verify: `wiki search "<repo>#<N>"` shows nothing of yours still asserting
-    the PR is open. Never `wiki delete`: supersede or withdraw keeps history;
-    delete is for the owner.
+    the PR is open. Never `wiki delete` or `wiki archive`: those are owner
+    commands; supersede or withdraw keeps history.
   - Orchestrators: each tick, check `gh pr view` for every tracked PR; if one
     is MERGED or CLOSED and the worker has not closed out, send it this
     checklist and keep its pane open until done. Run `wiki audit` every ~5 tasks.
 
+The four definitions (owner decisions, 2026-12-11): `handoff` = the historical
+record / minutes; `decision` = what we chose; `backlog` = what someone should
+do later (the resolving handoff links `answers:` to it); `plan` = how a session
+will do it. Supersede by id: capture the new record with
+`--link supersedes:<capture-id or page path>`.
+
 Rules:
 - `--type` must be one of: `claim`, `contradiction`, `decision`, `entity`,
-  `source`, `blocker`, `handoff`, `ack`, `release`, `contract_change`.
+  `source`, `blocker`, `handoff`, `ack`, `release`, `contract_change`, `plan`,
+  `backlog`.
 - Link `predicate` must be one of: `derived_from`, `contradicts`, `supports`,
-  `about`, `relates_to`, `answers`, `acknowledges`, `blocks`.
+  `about`, `relates_to`, `answers`, `acknowledges`, `blocks`, `supersedes`,
+  `part_of`.
 - Invalid types/predicates are rejected — do not guess or coerce a value.
 - Captures land in an inbox; do **not** edit wiki pages directly. Search is
   read-only on the inbox — only a human's `wiki organize` changes it.
+- **Write to the wiki only through the `wiki` commands** (`capture`, `claim`,
+  `reserve`, `release`, `supersede`, `withdraw`, plan commands). Never create
+  or edit files under the wiki's inbox/ or wiki/ directories by hand: a
+  hand-written record (no capture id, bare-string links, no provenance)
+  breaks organize for every orchestrator.
 - If `wiki` is not on PATH, run
   `/path/to/herdr-wiki-plugin/bin/wiki <args>`.

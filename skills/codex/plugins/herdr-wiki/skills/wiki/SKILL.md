@@ -12,12 +12,17 @@ them in your context.
 ## Commands
 
 ```
-wiki search <query> [--top-k N] [--no-inbox] [--json]
+wiki search <query> [--top-k N] [--no-inbox] [--json] [--type T] [--since 24h] [--repo owner/name] [--expand N]
+wiki inbox [--json]
 wiki show <page> [--json]
+wiki graph <page> [--depth N] [--json]
 wiki stats
 wiki capture --title T --type T --content C [--link predicate:target ...]
 wiki organize [--daemon]
-wiki plan status|active|complete|interrupt|archive <page>
+wiki plan start --title T --content C [--ttl 7d] [--replace]
+wiki plan status|show|extend|bind|unbind|active|complete|interrupt|archive
+wiki vocab diff
+wiki vocab export --ttl
 wiki audit [--json] [--stale-days N] [--structural] [--collisions [--repo R]]
 wiki claim --repo owner/name --paths GLOBS [--branch B] [--pr N] [--owner ID] [--expires E]
 wiki claims [--repo R] [--paths GLOBS] [--json]
@@ -25,9 +30,11 @@ wiki release <claim-id>
 wiki reserve --repo owner/name --kind KIND --value VALUE [--owner ID]
 wiki supersede <page> --by <page-or-url> [--reason "..."]
 wiki withdraw <page> --reason "..."
-wiki delete page <path>
-wiki delete inbox <id>
+wiki delete page|inbox <exact>   # owner-only: really removes
+wiki archive page|inbox <exact>  # owner-only: moves to wiki/.archive/ (inbox -> inbox/archived/)
 ```
+
+Full command guide with examples: `references/commands.md`.
 
 ## Examples
 
@@ -42,10 +49,10 @@ wiki stats
 wiki capture --title "finding" --type claim --content "..." --link derived_from:imported/whitepaper
 wiki audit
 wiki audit --json
-wiki claim --repo HaikeiLabs/kei-cli --paths "internal/app/*.go" --branch feat/x --pr 123 --owner gc-1 --expires 7d
-wiki claims --repo HaikeiLabs/kei-cli
-wiki reserve --repo HaikeiLabs/kei-policy-catalog --kind migration --value 173 --owner pm-1
-wiki audit --collisions --repo HaikeiLabs/kei-cli
+wiki claim --repo your-org/your-repo --paths "internal/app/*.go" --branch feat/x --pr 123 --owner gc-1 --expires 7d
+wiki claims --repo your-org/your-repo
+wiki reserve --repo your-org/your-repo --kind migration --value 173 --owner pm-1
+wiki audit --collisions --repo your-org/your-repo
 wiki delete page wiki/claim/indexed-retrieval-wins.md
 wiki delete inbox rec-1
 ```
@@ -59,6 +66,7 @@ wiki delete inbox rec-1
 - **When you learn something durable**, capture it:
   `wiki capture --title "..." --type claim --content "..."`.
 - Use `--json` on `search` when you need to parse results programmatically.
+- **Write only through the `wiki` commands** (`capture`, `claim`, `reserve`, `release`, `supersede`, `withdraw`, plan commands). Never create or edit files under the wiki's inbox/ or wiki/ directories by hand: a hand-written record (no capture id, bare-string links, no provenance) breaks organize for every orchestrator.
 - Read full pages with `wiki show <page>` (or `wiki show inbox:<id>` for a pending
   inbox record) — never read wiki files with a file tool; it triggers
   external-directory permission prompts in scratch worktrees. `--json` returns
@@ -73,8 +81,8 @@ for collisions and tells the worker what to do (chain, wait, renumber).
 **Claim the paths you edit.** Before touching shared paths, look, claim, and release:
 
 ```
-wiki claims --repo HaikeiLabs/kei-cli --paths "internal/app/*.go"      # who holds these right now?
-wiki claim  --repo HaikeiLabs/kei-cli --paths "internal/app/*.go,README.md" \
+wiki claims --repo your-org/your-repo --paths "internal/app/*.go"      # who holds these right now?
+wiki claim  --repo your-org/your-repo --paths "internal/app/*.go,README.md" \
             --branch feat/x --pr 123 --owner <your-worker-name> --expires 7d
 wiki release <claim-id>                                                 # when the PR merges or you stop
 ```
@@ -87,9 +95,9 @@ wiki release <claim-id>                                                 # when t
 can pick the same value: database migration numbers, eval-case ids, schema versions.
 
 ```
-wiki claims --repo HaikeiLabs/kei-policy-catalog                       # reservations show up next to claims
+wiki claims --repo your-org/your-repo                       # reservations show up next to claims
 git ls-tree --name-only origin/main migrations/ | tail -3              # the base branch's current maximum
-wiki reserve --repo HaikeiLabs/kei-policy-catalog --kind migration --value 173 --owner <your-worker-name>
+wiki reserve --repo your-org/your-repo --kind migration --value 173 --owner <your-worker-name>
 ```
 
 1. **Look first.** Read the existing reservations (`wiki claims --repo R`) and the base branch's current maximum.
@@ -120,7 +128,7 @@ your wiki records before the pane closes — wiki decision "PR closeout protocol
 4. `wiki release` every file claim and reservation you hold.
 5. Verify: `wiki search "<repo>#<N>"` shows no page of yours still asserting
    the PR is open.
-6. Never `wiki delete`: supersede or withdraw keeps history; delete is for the owner.
+6. Never `wiki delete` or `wiki archive`: those are owner commands; supersede or withdraw keeps history.
 
 Orchestrators: each tick, run `gh pr view` for every tracked PR; if one is
 MERGED or CLOSED and the worker has not done steps 2–5, send it this checklist
@@ -138,16 +146,30 @@ wiki search "commit and pr shape"                  # granular commits, one per P
 wiki search "duplicate handler implementations"    # check what is actually wired before hardening
 ```
 
-- Delete requires an exact path or id — no glob/regex patterns. Deletions
-  are logged in log.md; inbox records are moved to inbox/deleted/.
+- **Delete and archive are two owner-only commands.** `wiki delete page|inbox <exact>` really removes the record (logged); `wiki archive page|inbox <exact>` moves it to `wiki/.archive/` (inbox records to `inbox/archived/`), reversible by moving it back. Neither is for agents: agents supersede or withdraw; delete and archive belong to the owner.
+
+## The four definitions (owner decisions, 2026-12-11)
+
+Pick the capture type by what the record *is*:
+
+| Type | It is | Use it for |
+|---|---|---|
+| `handoff` | the historical record / minutes — what was done or not, and why | end-of-task summaries, PR closeout records |
+| `decision` | what we chose | routing choices, interface contracts, design calls |
+| `backlog` | what someone should do later (new type) | open requests, notes to audit later; the resolving handoff links `answers:` to it |
+| `plan` | how a session will do it | session plans started with `wiki plan start`; captures link `part_of:<P-NNNN>` |
+
+Supersede by id: when a record replaces another, capture the new one with `--link supersedes:<capture-id or page path>` (the tracing record; organize resolves it and marks the target superseded). No title heuristics.
+
+<!-- TODO: replace this section with the output of `wiki vocab export --skill-md` once that command exists, and link it as the classification guide. Do not hand-write it beyond this placeholder. -->
 
 ## Rules
 
 - `--type` and link `predicate` must come from the closed capture vocabulary
   (`claim`, `contradiction`, `decision`, `entity`, `source`, `blocker`,
-  `handoff`, `ack`, `release`, `contract_change`; predicates `derived_from`,
-  `contradicts`, `supports`, `about`, `relates_to`, `answers`, `acknowledges`,
-  `blocks`). Invalid values are rejected — do not guess or coerce a type.
+  `handoff`, `ack`, `release`, `contract_change`, `plan`, `backlog`; predicates
+  `derived_from`, `contradicts`, `supports`, `about`, `relates_to`, `answers`,
+  `acknowledges`, `blocks`, `supersedes`, `part_of`). Invalid values are rejected — do not guess or coerce a type.
 - Search surfaces **pending inbox records** (marked `inbox:`) alongside wiki
   pages by default, so you see another agent's unorganized captures; pass
   `--no-inbox` to see only settled pages. Search never modifies the inbox.
