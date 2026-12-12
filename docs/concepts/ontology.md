@@ -67,6 +67,18 @@ Changing the vocabulary is a human decision. Agents propose, the owner edits
 starter, and `wiki migrate vocabulary` appends missing starter terms. It's
 opt-in and never overwrites.
 
+## Capture classification
+
+The owner has chosen to generate the agent classification skill from the T-box. Each type will have a definition, `use_when`, `not_when` and examples, exported as SKOS. Agents choose a type at capture time, when they have the work's context; organize remains deterministic. A handoff records what was done or not and why; a decision records what we chose; a backlog item records what someone should do later; a plan describes how a session will do it. This is an ongoing stack of changes.
+
+### Research
+
+Agents classifying against an explicit ontology is the approach this research supports; see:
+
+- https://scholar.google.com/citations?view_op=view_citation&hl=en&user=qkYBMXkAAAAJ&sortby=pubdate&citation_for_view=qkYBMXkAAAAJ:DBa1UEJaJKAC
+- https://scholar.google.com/citations?view_op=view_citation&hl=en&user=qkYBMXkAAAAJ&sortby=pubdate&citation_for_view=qkYBMXkAAAAJ:KNjnJ3z-R6IC
+- https://scholar.google.com/citations?view_op=view_citation&hl=en&user=qkYBMXkAAAAJ&sortby=pubdate&citation_for_view=qkYBMXkAAAAJ:FiDNX6EVdGUC
+
 ## Why TOML, and why a `.ttl` too
 
 TOML is the runtime config because Python reads it with the standard library

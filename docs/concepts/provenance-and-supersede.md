@@ -18,6 +18,8 @@ environment:
 - the plan the capture belongs to, if one resolves (below);
 - the selected text, when the capture came from a selection.
 
+The planned organizer changes copy provenance onto page frontmatter, including capture ID, capture time, agent, session, plan, workspace, worktree, branch and pane. Pages are named by capture ID; titles remain metadata, and an alias map preserves old slug links.
+
 That turns "hold the deploy" into a record you can check: which agent said
 it, from which worktree, as part of which plan.
 
@@ -102,6 +104,12 @@ wrong one corrupts the history:
 - `contradicts`: two claims **disagree now**, and at most one of them is
   right. It's symmetric. A `contradiction` record is an open question for a
   human, not a replacement.
+
+The planned id-driven supersede flow records a `supersedes:<capture-id|page-path>` link. Organize resolves that link and sets the target's status and `superseded_by`; it does not infer replacements from titles or subjects.
+
+## Delete and archive
+
+The owner has decided on two owner-only commands: `wiki delete` really removes the specified record, while `wiki archive` moves pages to `wiki/.archive/` and inbox records to `inbox/archived/`, so they can be restored. These changes are part of the ongoing stack. Agents use supersede or withdraw instead. `wiki plan archive` is the separate plan lifecycle operation.
 
 ## Closing out a PR
 
