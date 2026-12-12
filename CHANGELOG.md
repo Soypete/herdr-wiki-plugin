@@ -17,7 +17,8 @@
   `pending`; unstamped plan pages count as `active`, the same rule
   `wiki plan status` applies), and `--plan P-0001` keeps only records
   filed under that plan (works on pending inbox records too, without
-  organize). `wiki audit`
+  organize). Filters run before the top_k cut: a filtered query scores
+  the whole index, so a rare type is never truncated away. `wiki audit`
   gained two checks: `expired_plans` (past-TTL plans with open tasks) and
   `handoffs_without_plan` (advisory; handoffs with no `part_of` link).
 

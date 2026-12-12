@@ -41,7 +41,6 @@ from .context import parse_provenance, resolve_worktree
 from .lifecycle import (
     LIFECYCLE_STATES,
     LifecycleError,
-    page_status,
     parse_frontmatter,
     supersede,
     withdraw,
@@ -91,7 +90,11 @@ def _search(
 
     # Pull a wider pool so status down-ranking can reorder before we truncate:
     # a superseded page must not displace a current one from the final top_k.
-    pool = max(top_k * 3, top_k + 10)
+    # When a filter is set the pool must cover EVERYTHING the query matches -
+    # truncating first would hide rare types (a lone plan among thousands of
+    # pages). Filtering happens on candidates before the top_k cut.
+    filtered = bool(type_filter or status_filter or plan)
+    pool = 10**9 if filtered else max(top_k * 3, top_k + 10)
 
     # The graph powers --plan filtering and --expand; build it once, only when
     # either is requested.
@@ -246,12 +249,11 @@ def _search(
         # to pending until a lifecycle verb stamps them. Plan pages share the
         # plan lifecycle's rule: an unstamped plan is active.
         if kind == "page" and not path_str.endswith("index.md"):
-            p = Path(path_str)
-            if p.is_file():
-                if p.parent.name == "plan":
-                    status = plans_mod.plan_page_status(p)
-                else:
-                    status = page_status(p)
+            fields, _, _ = parse_frontmatter(content or "")
+            if Path(path_str).parent.name == "plan":
+                status = plans_mod.plan_fields_status(fields)
+            else:
+                status = str(fields.get("status", "")).strip()
         elif kind == "inbox":
             status = rec_status
         if status_filter and status != status_filter:

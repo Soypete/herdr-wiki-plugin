@@ -327,3 +327,33 @@ def test_search_unstamped_plan_page_is_active(tmp_path, monkeypatch, capsys):
     rows = json.loads(capsys.readouterr().out)["results"]
     assert [Path(r["path"]).name for r in rows] == ["p-legacy-manual.md"]
     assert rows[0]["status"] == "completed"
+
+
+def test_search_filters_apply_before_truncation(tmp_path, monkeypatch, capsys):
+    """A rare type must survive --type even when ranked below top_k."""
+    wiki = _isolate(tmp_path, monkeypatch)
+    d = wiki / "wiki" / "claim"
+    d.mkdir(parents=True)
+    # 60 pages matching the query; the plan page is among them (rank last is
+    # not guaranteed, so just ensure it is present in a large candidate set).
+    for i in range(60):
+        (d / f"bulk-{i:03d}.md").write_text(
+            f"---\ntitle: bulk {i}\ncategory: claim\n---\nwombattracker note {i}\n"
+        )
+    plan_dir = wiki / "wiki" / "plan"
+    plan_dir.mkdir()
+    (plan_dir / "p-0042-wombat-plan.md").write_text(
+        "---\ntitle: wombat plan\ncategory: plan\nplan_id: P-0042\n---\n"
+        "wombattracker rollout plan\n"
+    )
+
+    capsys.readouterr()
+    assert cli.main(["search", "wombattracker", "--type", "plan", "--json"]) == 0
+    rows = json.loads(capsys.readouterr().out)["results"]
+    assert [Path(r["path"]).name for r in rows] == ["p-0042-wombat-plan.md"]
+
+    # and the unfiltered search still truncates to top_k (default 10), now
+    # dominated by bulk pages
+    assert cli.main(["search", "wombattracker", "--json"]) == 0
+    rows = json.loads(capsys.readouterr().out)["results"]
+    assert len(rows) == 10
