@@ -298,3 +298,32 @@ def test_audit_flags_handoffs_without_plan(tmp_path, monkeypatch):
     loose = [f for f in report.findings if f.check == "handoffs_without_plan"]
     assert len(loose) == 1
     assert "loose" in loose[0].page or "loose" in loose[0].evidence
+
+
+# --- plan pages: unstamped == active (same rule as wiki plan status) ----------
+
+
+def test_search_unstamped_plan_page_is_active(tmp_path, monkeypatch, capsys):
+    wiki = _isolate(tmp_path, monkeypatch)
+    page = wiki / "wiki" / "plan" / "p-legacy-manual.md"
+    page.parent.mkdir(parents=True)
+    page.write_text("# legacy plan\n\n- [ ] do the thing\n")
+
+    # unstamped plan page: reported active and matched by --status active
+    capsys.readouterr()
+    assert cli.main(["search", "legacy", "--type", "plan", "--status", "active", "--json"]) == 0
+    rows = json.loads(capsys.readouterr().out)["results"]
+    assert [Path(r["path"]).name for r in rows] == ["p-legacy-manual.md"]
+    assert rows[0]["status"] == "active"
+
+    # once completed is stamped it no longer matches active, but matches completed
+    page.write_text(
+        "---\ntitle: legacy plan\ncategory: plan\nstatus: completed\n---\n# legacy plan\n"
+    )
+    capsys.readouterr()
+    assert cli.main(["search", "legacy", "--type", "plan", "--status", "active", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["results"] == []
+    assert cli.main(["search", "legacy", "--type", "plan", "--status", "completed", "--json"]) == 0
+    rows = json.loads(capsys.readouterr().out)["results"]
+    assert [Path(r["path"]).name for r in rows] == ["p-legacy-manual.md"]
+    assert rows[0]["status"] == "completed"

@@ -243,11 +243,15 @@ def _search(
             continue
         status = ""
         # Settled wiki pages carry frontmatter status; inbox records default
-        # to pending until a lifecycle verb stamps them.
+        # to pending until a lifecycle verb stamps them. Plan pages share the
+        # plan lifecycle's rule: an unstamped plan is active.
         if kind == "page" and not path_str.endswith("index.md"):
             p = Path(path_str)
             if p.is_file():
-                status = page_status(p)
+                if p.parent.name == "plan":
+                    status = plans_mod.plan_page_status(p)
+                else:
+                    status = page_status(p)
         elif kind == "inbox":
             status = rec_status
         if status_filter and status != status_filter:
