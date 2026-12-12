@@ -107,6 +107,52 @@ def _safe_title(title: str) -> str:
     return safe.lower().replace(" ", "-")
 
 
+def maybe_auto_organize(wiki_path: Path | None = None, spawn=None) -> None:
+    """Optionally kick a detached organize pass after a capture (wiki.toml).
+
+    on-capture mode: when pending records reach `[organize] min_pending`,
+    spawn `wiki organize --daemon` detached - the daemon runner holds the
+    single-writer lock and turns a lock collision into a logged skip, so
+    overlapping captures never double-organize. interval mode: captures do
+    nothing here; the scheduler (launchd / `--interval` loop) drives the
+    cadence. Never raises: an auto-organize failure must not fail the
+    capture that triggered it.
+    """
+    from . import config as config_mod
+    from .capture import CaptureInbox
+
+    try:
+        cfg = config_mod.load_config()
+    except config_mod.ConfigError:
+        return  # a broken config must not break captures
+    org = cfg.organize
+    if not org.auto or org.mode != "on-capture":
+        return
+    pending = len(CaptureInbox(wiki_path).pending())
+    if pending < org.min_pending:
+        return
+    if spawn is None:
+        spawn = _spawn_detached_organize
+    try:
+        spawn()
+    except Exception:  # noqa: BLE001 - auto-organize is best-effort
+        pass
+
+
+def _spawn_detached_organize() -> None:
+    """Start one `wiki organize --daemon` pass, fully detached."""
+    import subprocess
+    import sys
+
+    subprocess.Popen(
+        [sys.executable, "-m", "haikei_wiki", "organize", "--daemon"],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    )
+
+
 def organize(
     wiki_path: Path | None = None,
     vocab: Vocabulary | None = None,
