@@ -47,6 +47,7 @@ from .lifecycle import (
     withdraw,
 )
 from . import daemon as daemon_mod
+from . import graph as graph_mod
 from . import plans as plans_mod
 from .plan_registry import DEFAULT_TTL, PlanError, PlanRegistry, is_plan_id
 from .organizer import OrganizerError, organize
@@ -82,12 +83,28 @@ def _search(
     type_filter: str | None = None,
     since: str | None = None,
     repo: str | None = None,
+    expand: int = 0,
+    status_filter: str | None = None,
+    plan: str | None = None,
 ) -> int:
     root = wiki_root()
 
     # Pull a wider pool so status down-ranking can reorder before we truncate:
     # a superseded page must not displace a current one from the final top_k.
     pool = max(top_k * 3, top_k + 10)
+
+    # The graph powers --plan filtering and --expand; build it once, only when
+    # either is requested.
+    graph = None
+    plan_id = plan_page_ref = None
+    if plan:
+        graph = graph_mod.build_graph(root)
+        plan_id, plan_page_ref = _resolve_plan(graph, plan)
+        if plan_id is None:
+            print(f"search: unknown plan: {plan!r}", file=sys.stderr)
+            return 2
+    elif expand > 0:
+        graph = graph_mod.build_graph(root)
 
     # Hybrid/FTS path: the local index is the fast, ranked retrieval source.
     # The adapter scan is the fallback (no FTS5, or an empty index).
@@ -116,6 +133,7 @@ def _search(
                         str(record.get("content", "")),
                         str(record.get("created_at", "")),
                         str(record.get("entity_type", "")),
+                        str(record.get("status", "pending")),
                         score,
                         breakdown,
                     )
@@ -140,6 +158,7 @@ def _search(
                         text,
                         (src_m.group(1).strip().strip('"') if src_m else ""),
                         cat,
+                        "",
                         score,
                         breakdown,
                     )
@@ -172,6 +191,7 @@ def _search(
                         str(record.get("content", "")),
                         created,
                         etype,
+                        str(record.get("status", "pending")),
                         r.score,
                         {},
                     )
@@ -187,7 +207,7 @@ def _search(
                 src_m = re.search(r"^created:\s*(.+)$", text, re.M)
                 created = src_m.group(1).strip().strip('"') if src_m else ""
                 raw_results.append(
-                    (str(p), "page", r.id, p.stem, text, created, cat, r.score, {})
+                    (str(p), "page", r.id, p.stem, text, created, cat, "", r.score, {})
                 )
 
     since_ts = parse_since(since) if since else None
@@ -200,6 +220,7 @@ def _search(
         content,
         created,
         category,
+        rec_status,
         score,
         breakdown,
     ) in raw_results:
@@ -221,12 +242,21 @@ def _search(
         if repo and repo.lower() not in (title + " " + content).lower():
             continue
         status = ""
-        # Only settled wiki pages carry frontmatter; inbox records do not.
+        # Settled wiki pages carry frontmatter status; inbox records default
+        # to pending until a lifecycle verb stamps them.
         if kind == "page" and not path_str.endswith("index.md"):
             p = Path(path_str)
             if p.is_file():
                 status = page_status(p)
-        if status in LIFECYCLE_STATES:
+        elif kind == "inbox":
+            status = rec_status
+        if status_filter and status != status_filter:
+            continue
+        if plan_id is not None and not _row_in_plan(
+            graph, root, path_str, plan_id, plan_page_ref
+        ):
+            continue
+        if kind == "page" and status in LIFECYCLE_STATES:
             score *= _STATUS_DOWNRANK
         row = {
             "path": path_str,
@@ -242,6 +272,16 @@ def _search(
         rows.append(row)
     rows.sort(key=lambda x: x["score"], reverse=True)
     rows = rows[:top_k]
+    if expand > 0 and graph is not None:
+        for row in rows:
+            ref = _row_ref(root, row["path"])
+            try:
+                hits = graph_mod.bfs(graph, ref, depth=expand)
+            except graph_mod.GraphError:
+                hits = []
+            row["links"] = [
+                {"via": h.via, "path": h.ref, "title": h.title} for h in hits
+            ]
     if as_json:
         payload = {"query": query, "results": rows}
         if search_meta is not None:
@@ -259,6 +299,88 @@ def _search(
             src = f" ({row['source']})" if explain else ""
             print(f"[{row['score']:.2f}]{label}{src} {row['path']}")
             print(f"    {row['snippet']}")
+            for link in row.get("links", []):
+                print(f"    via {link['via']} -> {link['path']}")
+    return 0
+
+
+def _row_ref(root: Path, path_str: str) -> str:
+    """Search-row path -> graph node ref (inbox refs pass through)."""
+    if path_str.startswith("inbox:"):
+        return path_str
+    p = Path(path_str)
+    try:
+        return p.relative_to(root).as_posix()
+    except ValueError:
+        try:
+            return p.resolve().relative_to(Path(root).resolve()).as_posix()
+        except ValueError:
+            return path_str
+
+
+def _row_in_plan(graph, root, path_str, plan_id, plan_page_ref) -> bool:
+    """True when a search row is the plan page or is linked part_of it."""
+    ref = _row_ref(root, path_str)
+    if ref == plan_page_ref:
+        return True
+    node = graph.nodes.get(ref)
+    if not node:
+        return False
+    return any(
+        pred == "part_of"
+        and (
+            target == plan_id
+            or (
+                plan_page_ref is not None
+                and graph_mod.resolve_ref(graph, target) == plan_page_ref
+            )
+        )
+        for pred, target in node.links
+    )
+
+
+def _resolve_plan(graph, plan: str):
+    """Resolve a --plan argument (plan id or plan page ref) to (plan_id, page_ref)."""
+    plan = plan.strip()
+    if graph_mod.PLAN_ID_RE.match(plan):
+        return plan, graph.plan_pages.get(plan)
+    ref = graph_mod.resolve_ref(graph, plan)
+    node = graph.nodes.get(ref) if ref else None
+    if node and node.plan_id:
+        return node.plan_id, ref
+    return None, None
+
+
+def _graph(args) -> int:
+    g = graph_mod.build_graph(wiki_root())
+    try:
+        root_ref = graph_mod.resolve_ref(g, args.ref)
+        if root_ref is None and args.ref not in g.nodes:
+            raise graph_mod.GraphError(f"unknown graph root: {args.ref!r}")
+        hits = graph_mod.bfs(g, args.ref, depth=args.depth)
+    except graph_mod.GraphError as e:
+        print(f"graph: {e}", file=sys.stderr)
+        return 2
+    if root_ref is None:
+        root_ref = args.ref
+    if args.json:
+        print(
+            json.dumps(
+                {
+                    "root": root_ref,
+                    "depth": args.depth,
+                    "nodes": [
+                        {"ref": h.ref, "title": h.title, "depth": h.depth, "via": h.via}
+                        for h in hits
+                    ],
+                },
+                indent=2,
+            )
+        )
+        return 0
+    print(f"{len(hits)} node(s) within {args.depth} hop(s) of {root_ref}")
+    for h in hits:
+        print(f"  d{h.depth} via {h.via} {h.ref}")
     return 0
 
 
@@ -990,6 +1112,34 @@ def main(argv=None) -> int:
         "--repo",
         help="only records mentioning a repo (owner/name or name)",
     )
+    p_search.add_argument(
+        "--expand",
+        type=int,
+        default=0,
+        metavar="N",
+        help="also return nodes within N link-hops of each hit (\"via <predicate>\")",
+    )
+    p_search.add_argument(
+        "--status",
+        help="filter by lifecycle status (active, expired, superseded, withdrawn; "
+        "inbox records default to pending)",
+    )
+    p_search.add_argument(
+        "--plan",
+        metavar="PLAN",
+        help="only records part_of the plan: a plan id (P-0001) or plan page ref",
+    )
+
+    p_graph = sub.add_parser(
+        "graph", help="walk the link graph from a page or inbox record"
+    )
+    p_graph.add_argument(
+        "ref", help="page path/ref as printed by search, or inbox:<id>"
+    )
+    p_graph.add_argument(
+        "--depth", type=int, default=2, help="max link hops (default 2)"
+    )
+    p_graph.add_argument("--json", action="store_true")
 
     p_show = sub.add_parser(
         "show",
@@ -1174,7 +1324,12 @@ def main(argv=None) -> int:
             type_filter=args.type,
             since=args.since,
             repo=args.repo,
+            expand=args.expand,
+            status_filter=args.status,
+            plan=args.plan,
         )
+    if args.cmd == "graph":
+        return _graph(args)
     if args.cmd == "claim":
         return _claim(args)
     if args.cmd == "reserve":
