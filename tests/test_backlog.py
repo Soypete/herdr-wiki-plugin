@@ -203,6 +203,69 @@ def test_answers_link_resolves_contradiction(tmp_path, monkeypatch):
     assert page_status(page) == "resolved"
 
 
+def test_only_a_decision_resolves_contradiction(tmp_path, monkeypatch):
+    """PR 7 review: any record with an answers link used to resolve one -
+    the rule is that a DECISION resolves it. An ack or a handoff must not."""
+    for non_decision in ("ack", "handoff"):
+        base = tmp_path / non_decision
+        base.mkdir()
+        wiki = _isolate(base, monkeypatch)
+        _capture(
+            wiki, title="the fight", entity_type="contradiction", content="dispute"
+        )
+        organizer.organize(wiki_path=wiki)
+        page = wiki / "wiki" / "contradiction" / "the-fight.md"
+        assert page_status(page) == "open"
+        _capture(
+            wiki,
+            title=f"a {non_decision} answering",
+            entity_type=non_decision,
+            content="receipt",
+            links=[{"predicate": "answers", "target": "wiki/contradiction/the-fight.md"}],
+        )
+        organizer.organize(wiki_path=wiki)
+        assert page_status(page) == "open", non_decision
+
+
+def test_resolve_builds_graph_at_most_once_per_pass(tmp_path, monkeypatch):
+    """PR 7 review: _resolve_contradictions used to build the full link graph
+    for every record with an answers link - on 4k pages that repeats a full
+    build many times per organize. At most once per pass, and only when a
+    decision actually carries an answers link."""
+    from haikei_wiki import graph as graph_mod
+
+    wiki = _isolate(tmp_path, monkeypatch)
+    _capture(wiki, title="fight one", entity_type="contradiction", content="a")
+    _capture(wiki, title="fight two", entity_type="contradiction", content="b")
+    organizer.organize(wiki_path=wiki)
+    for i, fight in enumerate(("fight-one", "fight-two")):
+        _capture(
+            wiki,
+            title=f"ruling {i}",
+            entity_type="decision",
+            content="settled",
+            links=[{"predicate": "answers", "target": f"wiki/contradiction/{fight}.md"}],
+        )
+    calls = []
+    real_build = graph_mod.build_graph
+
+    def counting(*a, **kw):
+        calls.append(1)
+        return real_build(*a, **kw)
+
+    monkeypatch.setattr(graph_mod, "build_graph", counting)
+    organizer.organize(wiki_path=wiki)
+    assert len(calls) == 1
+    assert page_status(wiki / "wiki" / "contradiction" / "fight-one.md") == "resolved"
+    assert page_status(wiki / "wiki" / "contradiction" / "fight-two.md") == "resolved"
+
+    # no decision-with-answers in the pass: the graph is never built
+    calls.clear()
+    _capture(wiki, title="plain decision", entity_type="decision", content="c")
+    organizer.organize(wiki_path=wiki)
+    assert calls == []
+
+
 # --- audit checks -------------------------------------------------------------------
 
 
@@ -289,6 +352,27 @@ def test_audit_no_misclassification_for_correct_types(tmp_path, monkeypatch):
     (d / "clean.md").write_text(
         "---\ntitle: clean\ncategory: claim\ncreated: 2026-12-01T00:00:00+00:00\n"
         "---\n\nThe parser is pure.\n"
+    )
+    report = run_audit(wiki, extra_repo_dirs=[])
+    assert not [f for f in report.findings if f.check == "possible_misclassification"]
+
+
+def test_no_misclassification_for_handoff_mentioning_blocked_by(tmp_path, monkeypatch):
+    """PR 7 review: 64 of 66 real hits were handoffs whose body says what
+    blocked the work - under the owner's definition a handoff may well say
+    that. The handoff->blocker rule is gone."""
+    wiki = tmp_path / "wiki"
+    wiki.mkdir()
+    (wiki / "log.md").write_text("# Wiki Log\n")
+    cfg = tmp_path / "cfg"
+    cfg.mkdir()
+    (cfg / "tbox.toml").write_text(STARTER.read_text())
+    monkeypatch.setenv("HERDR_PLUGIN_CONFIG_DIR", str(cfg))
+    d = wiki / "wiki" / "handoff"
+    d.mkdir(parents=True)
+    (d / "minutes.md").write_text(
+        "---\ntitle: minutes\ncategory: handoff\ncreated: 2026-12-01T00:00:00+00:00\n"
+        "---\n\nTask 2 done; task 3 was blocked by the pending credential rotation.\n"
     )
     report = run_audit(wiki, extra_repo_dirs=[])
     assert not [f for f in report.findings if f.check == "possible_misclassification"]

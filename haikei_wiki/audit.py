@@ -1273,11 +1273,16 @@ def _check_stale_open_backlog(wiki_path, pages, stale_days, now):
 
 
 def _answers_targets(wiki_path: Path, pages) -> set:
-    """Raw targets of every `answers` link: page bodies + inbox records."""
+    """Raw targets of every `answers` link a DECISION carries (PR 7 review:
+    only a decision settles a contradiction)."""
     targets = set()
     for page in pages:
+        if page.parent.name != "decision":
+            continue
         targets.update(m.group(1).strip() for m in _ANSWERS_WIKILINK.finditer(page.read_text()))
     for _path, record in _pending_records(wiki_path):
+        if record.get("entity_type") != "decision":
+            continue
         for link in record.get("links", []):
             if isinstance(link, dict) and link.get("predicate") == "answers":
                 targets.add(str(link.get("target", "")).strip())
@@ -1287,6 +1292,8 @@ def _answers_targets(wiki_path: Path, pages) -> set:
             try:
                 record = json.loads(path.read_text())
             except (json.JSONDecodeError, OSError):
+                continue
+            if record.get("entity_type") != "decision":
                 continue
             for link in record.get("links", []):
                 if isinstance(link, dict) and link.get("predicate") == "answers":
@@ -1304,7 +1311,7 @@ def _contradiction_answered(targets: set, page_rel: str) -> bool:
 
 
 def _check_open_contradictions(wiki_path, pages):
-    """Contradictions with no owner decision answering them (PR 7).
+    """Contradictions with no DECISION answering them (PR 7).
 
     Lifecycle: a contradiction is open until a decision links `answers:` to
     it (organize stamps the page resolved; this check also resolves lazily
@@ -1335,8 +1342,10 @@ def _check_open_contradictions(wiki_path, pages):
 _MISCLASS_RULES = (
     ("claim", "backlog", re.compile(r"\b(todo|to-do|follow[- ]?up|backlog)\b", re.I)),
     ("backlog", "decision", re.compile(r"\bdecided\b|\bdecision:\s", re.I)),
-    ("handoff", "blocker", re.compile(r"\bblock(ed|ing)\s+(by|on)\b", re.I)),
 )
+# PR 7 review: the old handoff->blocker rule was dropped - under the owner's
+# definition a handoff (the minutes of a piece of work) may well say what
+# blocked the work, and 64 of 66 real hits were exactly that.
 
 
 def _check_misclassification(wiki_path, pages, vocab):

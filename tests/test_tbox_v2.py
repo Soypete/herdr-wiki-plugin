@@ -5,6 +5,7 @@ capture rule for vocabularies that predate the predicate.
 
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -74,6 +75,145 @@ def test_starter_has_backlog_with_rich_fields():
     assert td.use_when
     assert td.not_when
     assert td.examples
+
+
+def test_every_starter_type_has_rich_metadata():
+    """PR 7 review: the classification guide is useless while 11 of 12 types
+    carry one old line - every entity type gets the rich form."""
+    vocab = load_vocabulary(STARTER_TBOX)
+    assert len(vocab.entity_types) == 12
+    for t in sorted(vocab.entity_types):
+        td = vocab.type_defs[t]
+        assert td.description, t
+        assert td.definition, t
+        assert td.use_when, t
+        assert td.not_when, t
+        assert 1 <= len(td.examples) <= 2, t
+
+
+def test_every_not_when_names_an_existing_type():
+    """`not_when` is a sentence that names the type to use instead - a bare
+    word ("decision") renders as skos:scopeNote "decision", which means
+    nothing on its own."""
+    vocab = load_vocabulary(STARTER_TBOX)
+    for t in sorted(vocab.entity_types):
+        sentence = vocab.type_defs[t].not_when
+        named = [other for other in vocab.entity_types if re.search(rf"\b{other}\b", sentence)]
+        assert named, f"not_when for {t} names no entity type: {sentence!r}"
+
+
+def test_handoff_definition_is_a_record_not_a_task():
+    """The owner replaced the old handoff meaning: a handoff is the minutes
+    of a piece of work, never a 'someone should do X' (that is backlog)."""
+    vocab = load_vocabulary(STARTER_TBOX)
+    td = vocab.type_defs["handoff"]
+    assert "minutes" in td.definition.lower() or "historical" in td.definition.lower()
+    assert "backlog" in td.not_when
+
+
+def _old_string_tbox() -> str:
+    """main's starter: every type a bare string (handoff with its old,
+    replaced meaning), no backlog, no classes/axioms."""
+    vocab = load_vocabulary(STARTER_TBOX)
+    lines = ["# main's starter vocabulary"]
+    lines.append("[entity_types]")
+    for t in sorted(vocab.entity_types - {"backlog"}):
+        desc = (
+            "A task or claim passed from one agent or context to another."
+            if t == "handoff"
+            else vocab.descriptions[t]
+        )
+        lines.append(f"{t} = {json.dumps(desc, ensure_ascii=False)}")
+    lines.append("")
+    lines.append("[link_predicates]")
+    for p in sorted(vocab.link_predicates - {"part_of"}):
+        lines.append(f"{p} = {json.dumps(vocab.descriptions.get(p, p), ensure_ascii=False)}")
+    return "\n".join(lines) + "\n"
+
+
+def test_migrate_adds_new_types_in_rich_form(tmp_path, monkeypatch):
+    cfg = tmp_path / "cfg"
+    cfg.mkdir()
+    (cfg / "tbox.toml").write_text(_old_string_tbox())
+    monkeypatch.setenv("HERDR_PLUGIN_CONFIG_DIR", str(cfg))
+    import haikei_wiki.cli as cli
+
+    assert cli.main(["migrate", "vocabulary", "--yes"]) == 0
+    text = (cfg / "tbox.toml").read_text()
+    # backlog arrives with its classification metadata, not a bare string
+    assert "[entity_types.backlog]" in text
+    assert 'definition = ' in text
+    # the user's string types are untouched
+    assert 'handoff = "' in text
+    vocab = load_vocabulary(cfg / "tbox.toml")
+    assert "backlog" in vocab.entity_types
+    assert vocab.type_defs["backlog"].definition
+
+
+def test_diff_reports_missing_metadata_and_description_differs(tmp_path, monkeypatch, capsys):
+    cfg = tmp_path / "cfg"
+    cfg.mkdir()
+    (cfg / "tbox.toml").write_text(_old_string_tbox())
+    monkeypatch.setenv("HERDR_PLUGIN_CONFIG_DIR", str(cfg))
+    import haikei_wiki.cli as cli
+
+    assert cli.main(["vocab", "diff", "--json"]) == 0
+    d = json.loads(capsys.readouterr().out)
+    assert "handoff" in d["missing_metadata"]
+    assert "backlog" not in d["missing_metadata"]  # not installed at all
+    assert "handoff" in d["description_differs"]
+
+
+def test_migrate_definitions_is_opt_in_and_prints_first(tmp_path, monkeypatch, capsys):
+    cfg = tmp_path / "cfg"
+    cfg.mkdir()
+    (cfg / "tbox.toml").write_text(_old_string_tbox())
+    monkeypatch.setenv("HERDR_PLUGIN_CONFIG_DIR", str(cfg))
+    import haikei_wiki.cli as cli
+
+    before = (cfg / "tbox.toml").read_text()
+    assert cli.main(["migrate", "vocabulary", "--definitions"]) == 0
+    out = capsys.readouterr().out
+    assert "handoff" in out and "--yes" in out
+    assert (cfg / "tbox.toml").read_text() == before  # preview only
+
+    assert cli.main(["migrate", "vocabulary", "--definitions", "--yes"]) == 0
+    text = (cfg / "tbox.toml").read_text()
+    assert "[entity_types.handoff]" in text
+    vocab = load_vocabulary(cfg / "tbox.toml")
+    starter = load_vocabulary(STARTER_TBOX)
+    assert vocab.type_defs["handoff"].definition == starter.type_defs["handoff"].definition
+    assert vocab.descriptions["handoff"] == starter.descriptions["handoff"]
+
+
+def test_migrate_definitions_never_touches_rich_or_custom_types(tmp_path, monkeypatch):
+    cfg = tmp_path / "cfg"
+    cfg.mkdir()
+    # the user's own rich handoff table (different wording) replaces the
+    # plain handoff string; runbook is a custom type they added
+    base = "\n".join(
+        ln for ln in _old_string_tbox().splitlines() if not ln.startswith("handoff = ")
+    )
+    text = (
+        base
+        + '\nrunbook = "My own custom type."\n'
+        + "\n[entity_types.handoff]\n"
+        + 'description = "My own handoff description."\n'
+        + 'definition = "My own handoff definition."\n'
+    )
+    (cfg / "tbox.toml").write_text(text)
+    monkeypatch.setenv("HERDR_PLUGIN_CONFIG_DIR", str(cfg))
+    import haikei_wiki.cli as cli
+
+    assert cli.main(["migrate", "vocabulary", "--definitions", "--yes"]) == 0
+    after = (cfg / "tbox.toml").read_text()
+    assert 'runbook = "My own custom type."' in after
+    assert 'definition = "My own handoff definition."' in after
+    vocab = load_vocabulary(cfg / "tbox.toml")
+    assert vocab.type_defs["handoff"].definition == "My own handoff definition."
+    # types the user had as plain strings DID take the starter's classification
+    starter = load_vocabulary(STARTER_TBOX)
+    assert vocab.type_defs["decision"].definition == starter.type_defs["decision"].definition
 
 
 def test_string_form_stays_valid(tmp_path):
