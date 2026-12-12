@@ -672,7 +672,7 @@ def _migrate_vocabulary(args) -> int:
         return 2
     text = cfg.read_text()
     try:
-        new_text, changes = migrate_vocabulary_text(
+        new_text, changes, replacements = migrate_vocabulary_text(
             text,
             load_vocabulary(cfg),
             load_vocabulary(STARTER_TBOX),
@@ -685,8 +685,24 @@ def _migrate_vocabulary(args) -> int:
         print("vocabulary already has every starter term; nothing to do")
         return 0
     if not args.yes:
-        print(f"This appends to {cfg} (nothing is rewritten or removed):")
+        if replacements:
+            replaced = ", ".join(t for t, _old, _new in replacements)
+            print(
+                f"This appends to {cfg} AND replaces the one-line "
+                f"description of {replaced} with the starter's definition:"
+            )
+            for t, old, new in replacements:
+                if old and old != new:
+                    print(f"  ~ {t}:")
+                    print(f"      old: {old}")
+                    print(f"      new: {new}")
+                else:
+                    print(f"  ~ {t} (description text unchanged)")
+        else:
+            print(f"This appends to {cfg} (nothing is rewritten or removed):")
         for c in changes:
+            if replacements and c.startswith("definition for "):
+                continue
             print(f"  + {c}")
         print("Re-run with --yes to apply.")
         return 0
