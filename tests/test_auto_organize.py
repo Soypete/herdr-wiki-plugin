@@ -386,6 +386,55 @@ def test_plan_start_without_config_keeps_7d(tmp_path, monkeypatch):
     assert now + timedelta(days=6) < expires < now + timedelta(days=8)
 
 
+# --- [organize] interval drives the daemon runner -------------------------------
+
+
+def _fake_daemon(monkeypatch):
+    import haikei_wiki.daemon as daemon_mod
+
+    calls = []
+    monkeypatch.setattr(daemon_mod, "loop", lambda interval_seconds: calls.append(("loop", interval_seconds)) or 0)
+    monkeypatch.setattr(daemon_mod, "run_once", lambda: calls.append(("run_once", None)) or 0)
+    return calls
+
+
+def test_daemon_no_flag_loops_at_configured_interval(tmp_path, monkeypatch):
+    """mode=interval + `wiki organize --daemon` (no --interval) loops at the
+    configured [organize] interval (schedule with KeepAlive, not
+    StartInterval)."""
+    _isolate(tmp_path, monkeypatch)
+    _write_wiki_toml(tmp_path, '[organize]\nmode = "interval"\ninterval = "5m"\n')
+    calls = _fake_daemon(monkeypatch)
+    assert cli.main(["organize", "--daemon"]) == 0
+    assert calls == [("loop", 300)]
+
+
+def test_daemon_no_flag_stays_one_shot_in_on_capture_mode(tmp_path, monkeypatch):
+    """Default (on-capture) mode keeps the launchd one-shot use: no --interval
+    means exactly one run_once pass."""
+    _isolate(tmp_path, monkeypatch)
+    calls = _fake_daemon(monkeypatch)
+    assert cli.main(["organize", "--daemon"]) == 0
+    assert calls == [("run_once", None)]
+
+
+def test_daemon_interval_flag_still_wins(tmp_path, monkeypatch):
+    _isolate(tmp_path, monkeypatch)
+    _write_wiki_toml(tmp_path, '[organize]\nmode = "interval"\ninterval = "5m"\n')
+    calls = _fake_daemon(monkeypatch)
+    assert cli.main(["organize", "--daemon", "--interval", "60"]) == 0
+    assert calls == [("loop", 60)]
+
+
+def test_daemon_bad_config_falls_back_to_one_shot(tmp_path, monkeypatch, capsys):
+    _isolate(tmp_path, monkeypatch)
+    _write_wiki_toml(tmp_path, "[organize]\nmode = oops\n")
+    calls = _fake_daemon(monkeypatch)
+    assert cli.main(["organize", "--daemon"]) == 0
+    assert calls == [("run_once", None)]
+    assert "wiki.toml" in capsys.readouterr().err
+
+
 # --- tests never touch the real state dir ---------------------------------------
 
 
