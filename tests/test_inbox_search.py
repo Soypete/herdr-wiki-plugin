@@ -111,10 +111,11 @@ def test_search_json_includes_inbox_with_stable_shape(tmp_path, monkeypatch, cap
     row = [r for r in data["results"] if r["path"].startswith("inbox:")]
     assert len(row) == 1
     assert row[0]["source"] == "inbox"
-    # status is "" for current/inbox records; present so a worker can tell a
-    # superseded/withdrawn hit from a current one at a glance.
+    # status is "pending" for unstamped inbox records (search --status
+    # filters on it); superseded/withdrawn records carry their stamped status
+    # so a worker can tell a historical hit from a current one at a glance.
     assert set(row[0].keys()) == {"path", "source", "score", "snippet", "status"}
-    assert row[0]["status"] == ""
+    assert row[0]["status"] == "pending"
 
 
 def test_no_inbox_flag_excludes_pending_records(tmp_path, monkeypatch, capsys):
