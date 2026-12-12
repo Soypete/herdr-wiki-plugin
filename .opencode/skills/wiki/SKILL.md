@@ -110,8 +110,9 @@ Gaps are normally fine; the repo's own CI guard is the authority on what is lega
 coordination, not enforcement.
 
 **Capture, do not narrate.** Record durable facts with `wiki capture` (types: `claim`, `decision`,
-`blocker`, `handoff`, `ack`, `contract_change`): a handoff at every status change and at the end, a `blocker`
+`backlog`, `blocker`, `handoff`, `ack`, `contract_change`): a handoff at every status change and at the end, a `blocker`
 when you cannot proceed, a `contract_change` when you change something other workers or repos consume.
+Start plans with `wiki plan start`, not a plain capture.
 
 ## PR closeout
 
@@ -146,7 +147,7 @@ wiki search "commit and pr shape"                  # granular commits, one per P
 wiki search "duplicate handler implementations"    # check what is actually wired before hardening
 ```
 
-- **Delete and archive are two owner-only commands.** `wiki delete page|inbox <exact>` really removes the record (logged); `wiki archive page|inbox <exact>` moves it to `wiki/.archive/` (inbox records to `inbox/archived/`), reversible by moving it back. Neither is for agents: agents supersede or withdraw; delete and archive belong to the owner.
+- **Delete and archive are owner-only commands.** `wiki delete page <path>` removes the page (logged); `wiki delete inbox <id>` moves the record to `inbox/deleted/`. `wiki archive page|inbox <exact>` moves it to the archive, and `wiki restore <path-or-id>` brings it back. Agents use supersede or withdraw instead.
 
 ## The four definitions (owner decisions, 2026-12-11)
 
@@ -161,7 +162,7 @@ Pick the capture type by what the record *is*:
 
 Supersede by id: when a record replaces another, capture the new one with `--link supersedes:<capture-id or page path>` (the tracing record; organize resolves it and marks the target superseded). No title heuristics.
 
-<!-- TODO: replace this section with the output of `wiki vocab export --skill-md` once that command exists, and link it as the classification guide. Do not hand-write it beyond this placeholder. -->
+Full guide with use-when, not-when and examples for every type: [references/classification.md](references/classification.md), generated with `wiki vocab export --skill-md --starter`.
 
 ## Rules
 
