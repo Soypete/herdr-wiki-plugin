@@ -31,7 +31,7 @@ The installed `--help` is the syntax authority for both `herdr` and `wiki`.
    ```bash
    wiki show <handoff-id>
    ```
-   Note what the worker claims: PR URL, head sha, test command, scope, and anything it flags for review. If the handoff is missing or has no `part_of` link to the plan, capture a `blocker` saying the handoff is incomplete and stop.
+   Note what the worker claims: PR URL, head sha, test command, scope, and anything it flags for review. A **missing handoff** (no record found) is a blocker — capture a `blocker` and stop. A handoff without a `part_of` link is **not** a blocker (no plan may be bound to the session): note it in your verdict and carry on.
 
 2. **Verify the real state** (never trust the handoff alone):
    ```bash

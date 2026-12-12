@@ -25,7 +25,7 @@ When a worker struggles, the first fix is almost always a better scaffold (sharp
 **Rule 1 is absolute and comes first: the orchestrator writes no code, only workers do.**
 
 1. **YOU NEVER WRITE CODE. WORKERS DO.** No "quick fix", no one-line typo, no test, no config, no docs edit, no conflict resolution, no `git commit` on a worker's branch. Not even when the worker is slow, the change is trivial, or the user is waiting. If a file needs to change, it becomes a task (or a nudge) for a worker. You may run commands (tests, builds, `rg`, `git log`, `gh pr view`, e2e suites) and read anything. If you catch yourself opening an editor or reaching for `Edit`/`Write`/`sed -i` on a repo file, stop and write a brief instead.
-2. **Workers deliver PRs.** A task is done when the worker has opened a non-draft PR (plain base-branch PR) ready for review and its unit tests pass. Workers write unit tests for their own changes.
+2. **Workers deliver PRs.** A task is done when the worker has opened a **DRAFT** PR (plain base-branch PR), you have verified it, and only then the worker marks it ready and requests the owner's review. The owner reviews only ready PRs. Workers write unit tests for their own changes.
 3. **The owner approves; the worker merges; you remove the worktree.** The owner approves the exact head on GitHub. Only then does the **worker** merge its own PR: `gh pr merge <N> --squash --match-head-commit <approved-head-sha>`. You never merge, and you never tell a worker to merge an unapproved PR. Once `gh pr view <N> --json state` reports `MERGED`, you run `herdr worktree remove --workspace <id>` for that worker's workspace. `worktree remove` never deletes the branch; leave branches alone. Deployment follow-up happens only if the user asks.
 4. **You own end-to-end tests.** Run them yourself in a split pane (`herdr pane split --current`) against the stack top once the relevant PRs are open. Failures become new worker tasks.
 5. **Three strikes, then escalate.** A task gets at most 3 attempts (see *Failure handling*). After the third, record a blocker in the wiki and stop to ask the user.
@@ -220,8 +220,9 @@ If a worker's answer scrolled off (alternate-screen TUIs), ask it to write its r
 
 For each claimed-done task:
 
-- `gh pr view <url> --json state,isDraft,headRefName,baseRefName,headRefOid` — PR exists, not a draft, correct base.
+- `gh pr view <url> --json state,isDraft,headRefName,baseRefName,headRefOid,author` — PR exists, correct base, and **the author is the worker identity (bot), not the owner**: GitHub will not let an author approve their own PR. If it shows the owner, the worker used plain `gh`; re-open through the worker-git-identity skill's wrapper.
 - Run the task's unit test command yourself in a split pane (`herdr pane split --current ... --cwd <worker worktree>`). Don't take "tests pass" on faith.
+- **Try the new behaviour against real data**, read-only, not only the test suite: run the changed code path (CLI, query, script) once and eyeball the output. A green suite does not prove the feature works on real input.
 - Check the worker's wiki-first retrieval evidence, atomic logical commits, and its handoff in `wiki plan show <plan-id>` (a handoff without `part_of` means the worker ran outside the session — note it). Do not mark complete with missing evidence.
 
 Then run e2e (rule 4) once the PRs it depends on are open.
@@ -248,11 +249,17 @@ The agent review never replaces the owner's approval.
 The owner approves on GitHub; the worker merges; you clean up.
 
 1. **Detect approval** each tick: `gh pr view <N> --json state,reviewDecision,headRefOid,mergeStateStatus,baseRefName` (read `state` first — a merged PR reports `mergeStateStatus: UNKNOWN`). Ready means: owner approved **this** `headRefOid`, checks green, `CLEAN`, not a draft, base is the default branch.
-2. **Tell the worker to merge**, naming the approved sha: *"Owner approved #<N> at <sha>. Merge it: `gh pr merge <N> -R <o/r> --squash --match-head-commit <sha>`, then run PR closeout."* `--match-head-commit` means a push after the approval makes the merge fail instead of slipping in unreviewed code; if it fails, the PR needs a fresh approval.
-3. **Confirm the merge** with `gh pr view <N> --json state,mergeCommit` until `state` is `MERGED`. A 502 or a lagging API is not a merge — re-query.
-4. **Wait for the worker's closeout** (final handoff, supersede, release — the wiki skill's PR closeout). Keep its pane open until it is done.
-5. **Remove the worktree**: `herdr worktree remove --workspace <workspace-id>` (the id you recorded at dispatch). It removes the checkout and workspace, never the branch. Add `--force` only if the user agrees to discard uncommitted files the remove reported.
-6. **Retarget children**: for each PR chained on the merged one, `gh pr edit <child> --base <default-branch>`, then it needs CI and a fresh approval on its own head. Never merge a child into a parent branch that was already squash-merged.
+2. **Read every review comment before telling the worker to merge.** An approval can arrive with comments; unanswered ones are handled first or turned into a follow-up task:
+   ```bash
+   gh api repos/<o>/<r>/pulls/<N>/comments --jq '.[] | {user: .user.login, path, body}'
+   gh api repos/<o>/<r>/pulls/<N>/reviews  --jq '.[] | {user: .user.login, state, body}'
+   ```
+   Never merge over an unanswered comment.
+3. **Tell the worker to merge**, naming the approved sha: *"Owner approved #<N> at <sha>. Merge it: `gh pr merge <N> -R <o/r> --squash --match-head-commit <sha>`, then run PR closeout."* `--match-head-commit` means a push after the approval makes the merge fail instead of slipping in unreviewed code; if it fails, the PR needs a fresh approval.
+4. **Confirm the merge** with `gh pr view <N> --json state,mergeCommit` until `state` is `MERGED`. A 502 or a lagging API is not a merge — re-query.
+5. **Wait for the worker's closeout** (final handoff, supersede, release — the wiki skill's PR closeout). Keep its pane open until it is done.
+6. **Remove the worktree**: `herdr worktree remove --workspace <workspace-id>` (the id you recorded at dispatch). It removes the checkout and workspace, never the branch. Add `--force` only if the user agrees to discard uncommitted files the remove reported.
+7. **Retarget children**: for each PR chained on the merged one, `gh pr edit <child> --base <default-branch>`, then it needs CI and a fresh approval on its own head. Never merge a child into a parent branch that was already squash-merged.
 
 ### 7. Re-plan
 

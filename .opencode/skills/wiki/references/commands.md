@@ -14,7 +14,7 @@ documented good first issue, not current behavior.
 wiki search "token rotation" --top-k 10        # hybrid search; inbox records included, marked inbox:
 wiki search "migration" --type decision        # filter by record type
 wiki search "skills" --since 7d                # only recent records (24h, 7d, or a date)
-wiki search "kei-cli" --repo Soypete/kei-cli   # only records mentioning a repo
+wiki search "kei-cli" --repo your-org/your-repo   # only records mentioning a repo
 wiki search "refresh tokens" --expand 1        # add linked neighbours of hits, marked via:<predicate>
 wiki search "auth" --no-inbox --json           # settled pages only; structured output for parsing
 wiki show wiki/decision/token-rotation.md      # full page (path as printed by search)
@@ -26,7 +26,7 @@ wiki inbox --json                              # list pending capture records
 Read hits in full with `wiki show`, never from a snippet and never with a file
 tool. An empty search result is valid — record the query in your handoff.
 
-## Graph traversal (plan-core contract)
+## Graph traversal
 
 ```bash
 wiki graph wiki/decision/token-rotation.md --depth 2   # what this page connects to: supersedes, part_of, blocks, answers
@@ -91,7 +91,7 @@ wiki plan start --title "auth-refresh: ship token rotation" \
                 --content "$(cat plan.md)" --ttl 7d    # allocates P-NNNN, binds $HERDR_SESSION
 wiki plan status                                       # active/interrupted/expired plans with open tasks (takeover surface)
 wiki plan show P-0042                                  # the plan and everything captured part_of it
-wiki plan extend wiki/plan/auth-refresh.md --by 3d     # push back an expiring TTL
+wiki plan extend P-0042 --by 3d                        # push back an expiring TTL (takes the plan id)
 wiki plan bind <id>                                    # bind this session to an existing plan
 wiki plan unbind                                       # drop the session binding
 wiki plan complete|interrupt|archive <page>            # lifecycle; complete/archive clear the binding
@@ -105,12 +105,12 @@ links nothing — rebind or start.
 ## Claims, reservations, releases (coordination)
 
 ```bash
-wiki claims --repo Soypete/herdr-wiki-plugin                 # who holds what; flags overlaps
-wiki claims --repo Soypete/kei-cli --paths 'internal/**' --json
-wiki claim  --repo Soypete/kei-cli --paths 'internal/auth/*.go,README.md' \
+wiki claims --repo your-org/your-repo                        # who holds what; flags overlaps
+wiki claims --repo your-org/your-repo --paths 'internal/**' --json
+wiki claim  --repo your-org/your-repo --paths 'internal/auth/*.go,README.md' \
             --branch feat/x --pr 123 --owner <name> --expires 7d
 wiki release <claim-id>                                      # when the PR merges or you stop
-wiki reserve --repo HaikeiLabs/kei-policy-catalog --kind migration --value 074 --owner <name>
+wiki reserve --repo your-org/your-repo --kind migration --value 074 --owner <name>
 ```
 
 Claims expire (default 24h; set `--expires` to cover the PR's life). A
@@ -121,7 +121,7 @@ reserving and resolve clashes yourself.
 
 ```bash
 wiki audit --json                          # orphans, broken links, stale inbox, unindexed pages
-wiki audit --collisions --repo Soypete/kei-cli   # diff open PRs against active claims
+wiki audit --collisions --repo your-org/your-repo   # diff open PRs against active claims
 wiki audit --vocabulary                    # advisory T-box check: domain/range mismatches, unknown types/predicates
 wiki vocab diff                            # how the installed tbox.toml differs from the starter (never overwrites)
 wiki vocab export --ttl                    # emit the RDFS/OWL Turtle T-box
