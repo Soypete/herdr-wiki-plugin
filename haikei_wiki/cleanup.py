@@ -381,7 +381,12 @@ def restore(wiki_path: Optional[Path] = None, spec: str = "") -> ArchiveResult:
                 )
             cand = matches[0] if matches else cand
         if cand.is_file():
-            dest = _move_keep_both(cand, wiki / "wiki" / f"{base}.md")
+            # keep the archived layout: .archive/<category>/<name>.md comes
+            # back as wiki/<category>/<name>.md — a bare stem must not drop
+            # the category (an id-named page restored to wiki/<id>.md would
+            # orphan it from its category)
+            under = cand.relative_to(archived_dir).as_posix()
+            dest = _move_keep_both(cand, wiki / "wiki" / under)
             try:
                 from .search_index import get_index, index_page_file
 
