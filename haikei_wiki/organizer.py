@@ -26,6 +26,7 @@ import re
 import time
 from dataclasses import dataclass, field
 from datetime import datetime
+from functools import partial
 from pathlib import Path
 
 from .capture import CaptureInbox, log_append, wiki_root
@@ -105,6 +106,80 @@ class OrganizeResult:
 def _safe_title(title: str) -> str:
     safe = "".join(c if c.isalnum() or c in "- " else "_" for c in title)
     return safe.lower().replace(" ", "-")
+
+
+def maybe_auto_organize(wiki_path: Path | None = None, spawn=None) -> None:
+    """Optionally kick a detached organize pass after a capture (wiki.toml).
+
+    on-capture mode: when pending records reach `[organize] min_pending`,
+    spawn `wiki organize --daemon` detached - the daemon runner holds the
+    single-writer lock and turns a lock collision into a logged skip, so
+    overlapping captures never double-organize. interval mode: captures do
+    nothing here; the scheduler drives the cadence (see config.py). Never
+    fails the capture that triggered it: a broken wiki.toml prints one
+    stderr line and a failed spawn is swallowed - but neither is silent
+    about *why* (the child's output goes to the daemon log).
+    """
+    import sys
+
+    from . import config as config_mod
+
+    wiki = Path(wiki_path) if wiki_path else wiki_root()
+    try:
+        cfg = config_mod.load_config()
+    except config_mod.ConfigError as e:
+        print(f"auto-organize: ignoring bad wiki.toml ({e})", file=sys.stderr)
+        return
+    org = cfg.organize
+    if not org.auto or org.mode != "on-capture":
+        return
+    pending = len(CaptureInbox(wiki).pending())
+    if pending < org.min_pending:
+        return
+    if spawn is None:
+        spawn = partial(_spawn_detached_organize, wiki)
+    try:
+        spawn()
+    except Exception:  # noqa: BLE001 - auto-organize is best-effort
+        pass
+
+
+def _spawn_detached_organize(wiki_path: Path | None = None) -> None:
+    """Start one `wiki organize --daemon` pass, fully detached.
+
+    The child must work from any cwd: bin/wiki only puts the repo root on
+    sys.path in its own process, so the child would fail to import
+    haikei_wiki (and DEVNULL hid the traceback). Fixes:
+
+    - the repo root goes on PYTHONPATH for the child,
+    - the wiki path is resolved to an absolute WIKI_PATH, so a relative
+      WIKI_PATH in the parent survives the child's inherited cwd (the
+      child's cwd is never changed),
+    - child stdout/stderr append to the daemon log in state_dir() instead
+      of DEVNULL, so a failing detached pass leaves a trace.
+    """
+    import subprocess
+    import sys
+
+    from .daemon import log_file_path
+
+    root = Path(__file__).resolve().parent.parent
+    env = dict(os.environ)
+    existing = env.get("PYTHONPATH")
+    env["PYTHONPATH"] = str(root) + (os.pathsep + existing if existing else "")
+    wiki = Path(wiki_path) if wiki_path else wiki_root()
+    env["WIKI_PATH"] = str(wiki.resolve())
+    log = log_file_path()
+    log.parent.mkdir(parents=True, exist_ok=True)
+    with open(log, "a", encoding="utf-8") as out:
+        subprocess.Popen(
+            [sys.executable, "-m", "haikei_wiki", "organize", "--daemon"],
+            stdin=subprocess.DEVNULL,
+            stdout=out,
+            stderr=out,
+            start_new_session=True,
+            env=env,
+        )
 
 
 def organize(

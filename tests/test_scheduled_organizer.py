@@ -65,14 +65,19 @@ def test_daemon_skips_cleanly_when_lock_held(tmp_path, monkeypatch):
 
     from haikei_wiki import organizer
 
+    lock = tmp_path / "lock"
     organizer.organize(
-        wiki_path=wiki, vocab=load_vocabulary(STARTER), lock_path=tmp_path / "lock"
+        wiki_path=wiki, vocab=load_vocabulary(STARTER), lock_path=lock
     )
 
-    # re-run while the state dir lock file still exists → OrganizerError path
-    rc = daemon.run_once(wiki_path=wiki, log_path=log)
+    # simulate a second writer holding the lock (age 0 < the stale window):
+    # the daemon pass must skip cleanly, not fail. The lock path is explicit
+    # so the test never touches the real machine-wide state dir (parallel
+    # pytest runs used to contend on it).
+    lock.write_text("pid=1 ts=held\n")
+    rc = daemon.run_once(wiki_path=wiki, log_path=log, lock_path=lock)
     assert rc == 0
-    assert log.read_text().count("ok:") == 1  # organized once, then nothing new
+    assert "skip: another organizer holds" in log.read_text()
 
 
 def test_daemon_reports_contended_lock_as_skip(tmp_path, monkeypatch):

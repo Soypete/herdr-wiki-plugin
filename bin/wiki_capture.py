@@ -13,6 +13,7 @@ import _bootstrap  # noqa: F401
 
 import argparse
 
+from haikei_wiki import organizer
 from haikei_wiki.capture import Capture, CaptureInbox, wiki_root
 from haikei_wiki.context import parse_provenance, resolve_worktree
 from haikei_wiki.herdr import HerdrError, run
@@ -53,6 +54,7 @@ def main() -> int:
         except VocabularyViolation as e:
             print(f"REJECTED: {e}")
             return 2
+        organizer.maybe_auto_organize(inbox.wiki_path)
         print(f"captured: {path}")
         return 0
 
