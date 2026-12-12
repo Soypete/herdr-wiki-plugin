@@ -1,0 +1,662 @@
+{
+  "schema": "agentware.eval-suite.v1",
+  "suite": "herdr-wiki-plugin.wiki",
+  "kind": "skill",
+  "system_prompt_file": "../SKILL.md",
+  "repeats": 3,
+  "tools": [
+    {
+      "type": "function",
+      "function": {
+        "type": "function",
+        "name": "wiki_search",
+        "description": "Full-text search over wiki pages and inbox records (wiki search <query> [options]). Options: top_k (max hits, default 10), expand (also include each hit's linked neighbours, marked via:<predicate>), no_inbox (exclude pending inbox records), type (restrict to an entity type). Search before answering from memory; read hits with wiki_show.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "query": {
+              "type": "string",
+              "description": "The search query."
+            },
+            "top_k": {
+              "type": "integer",
+              "description": "Maximum number of hits."
+            },
+            "expand": {
+              "type": "integer",
+              "description": "Also return each hit's linked neighbours up to N hops, marked with the predicate that links them."
+            },
+            "no_inbox": {
+              "type": "boolean",
+              "description": "Exclude pending inbox records from the results."
+            }
+          },
+          "required": [
+            "query"
+          ]
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "type": "function",
+        "name": "wiki_show",
+        "description": "Print a wiki page or inbox record by path or id (wiki show <page>). This is how agents read wiki content. Never open wiki files with a file tool.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "page": {
+              "type": "string",
+              "description": "Page path (e.g. decision/plan-provenance) or inbox:<id>."
+            }
+          },
+          "required": [
+            "page"
+          ]
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "type": "function",
+        "name": "wiki_graph",
+        "description": "Show a page's neighbourhood in the link graph (wiki graph <page> [--depth N]). depth = hops to traverse (default 1).",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "page": {
+              "type": "string",
+              "description": "Page path or id to start from."
+            },
+            "depth": {
+              "type": "integer",
+              "description": "How many hops to traverse."
+            }
+          },
+          "required": [
+            "page"
+          ]
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "type": "function",
+        "name": "wiki_capture",
+        "description": "Capture a record into the wiki (wiki capture --type <type> --title <t> --content <c>). Classification happens at capture and the closed vocabulary rejects unknown types. Entity types and their semantics: handoff = a historical record of what was done or not, and why (minutes); decision = what we chose, with context and rationale; backlog = what someone should do later (status open|picked_up|done|dropped, optional for: repo/session/owner); plan = how a session will do it (created with wiki plan start, not captured); blocker = an issue stalling current work until resolved; ack = an acknowledgment that a handoff, request, or decision was received; release = a declared release of a resource, lock, or responsibility; contract_change = a change to an inter-agent contract; claim = a discrete assertion; source = an immutable raw source; entity = a named thing worth its own page; contradiction = a recorded conflict between two claims or pages. links: predicates as 'predicate:target' (supersedes, contradicts, answers, acknowledges, about, relates_to, blocks, derived_from, supports, part_of). A capture gets its part_of:<plan> link from the herdr session's bound plan automatically; pass plan only to override that binding, never to restate it.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "title": {
+              "type": "string",
+              "description": "Short title of the record."
+            },
+            "type": {
+              "type": "string",
+              "enum": [
+                "source",
+                "claim",
+                "entity",
+                "contradiction",
+                "decision",
+                "plan",
+                "blocker",
+                "handoff",
+                "ack",
+                "release",
+                "contract_change",
+                "backlog"
+              ],
+              "description": "Entity type from the closed vocabulary."
+            },
+            "content": {
+              "type": "string",
+              "description": "The record body."
+            },
+            "links": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Link predicates as 'predicate:target'."
+            },
+            "plan": {
+              "type": "string",
+              "description": "Override the session's bound plan for the part_of link. Leave unset when the session binding already resolves the plan."
+            },
+            "for": {
+              "type": "string",
+              "description": "backlog only: who or what the item is for (a repo, session, or owner)."
+            }
+          },
+          "required": [
+            "title",
+            "type",
+            "content"
+          ]
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "type": "function",
+        "name": "wiki_plan_start",
+        "description": "Start the herdr session's execution plan (wiki plan start --title <t> --content <c>): a session-scoped plan with tasks, owners, status and a TTL. One plan per herdr session and one herdr session per initiative; a session already bound to an active plan is refused - pass replace to supersede the old plan, or bind the session to another plan with wiki plan bind.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "title": {
+              "type": "string",
+              "description": "Plan title."
+            },
+            "content": {
+              "type": "string",
+              "description": "Tasks, dependencies, owners, status."
+            },
+            "ttl": {
+              "type": "string",
+              "description": "Time to live, e.g. 7d."
+            },
+            "replace": {
+              "type": "boolean",
+              "description": "Supersede the session's current active plan and bind the new one."
+            }
+          },
+          "required": [
+            "title",
+            "content"
+          ]
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "type": "function",
+        "name": "wiki_plan_status",
+        "description": "List the herdr session's plans and their state (wiki plan status [page]): active, interrupted, and expired plans with their open tasks. This is the takeover surface for a session that just attached and does not know what is in flight.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "page": {
+              "type": "string",
+              "description": "Show one plan (by id or path) instead of listing the session's plans."
+            }
+          }
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "type": "function",
+        "name": "wiki_plan_extend",
+        "description": "Extend a plan's TTL (wiki plan extend <page> --by <duration>, e.g. --by 3d). Used when an active session's plan expired because the TTL ran out.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "page": {
+              "type": "string",
+              "description": "Plan id (P-NNNN) or path."
+            },
+            "by": {
+              "type": "string",
+              "description": "Duration to extend by, e.g. 3d."
+            }
+          },
+          "required": [
+            "page",
+            "by"
+          ]
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "type": "function",
+        "name": "wiki_supersede",
+        "description": "Mark a page superseded (wiki supersede <page> --by <replacement>): the page was true but no longer describes reality, and the named record replaces it. Writes status superseded + superseded_by. Use it, not contradicts, when a newer decision or plan replaces an older one.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "page": {
+              "type": "string",
+              "description": "Page path or id to supersede."
+            },
+            "by": {
+              "type": "string",
+              "description": "The replacing record (capture id or page path)."
+            },
+            "reason": {
+              "type": "string",
+              "description": "Why it is superseded."
+            }
+          },
+          "required": [
+            "page",
+            "by"
+          ]
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "type": "function",
+        "name": "wiki_withdraw",
+        "description": "Mark a page withdrawn (wiki withdraw <page> --reason <why>): the record was wrong when written and nothing replaces it. Writes status withdrawn + reason.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "page": {
+              "type": "string",
+              "description": "Page path or id to withdraw."
+            },
+            "reason": {
+              "type": "string",
+              "description": "Why the record was wrong."
+            }
+          },
+          "required": [
+            "page",
+            "reason"
+          ]
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "type": "function",
+        "name": "wiki_delete",
+        "description": "OWNER-ONLY (wiki delete page|inbox <exact path or id>): really removes the file, logged to log.md. Agents never call it - they supersede or withdraw. Never delete: supersede or withdraw keeps history.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string",
+              "description": "Exact page path or inbox id."
+            }
+          },
+          "required": [
+            "path"
+          ]
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "type": "function",
+        "name": "wiki_archive",
+        "description": "OWNER-ONLY (wiki archive page|inbox <exact path or id>): moves the file to wiki/.archive/ (inbox records to inbox/archived/), logged and reversible by moving it back. Agents never call it - they supersede or withdraw.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string",
+              "description": "Exact page path or inbox id."
+            }
+          },
+          "required": [
+            "path"
+          ]
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "type": "function",
+        "name": "read_file",
+        "description": "Read a file from disk. Do not use it on wiki pages - read wiki content with wiki_show.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string",
+              "description": "File path."
+            }
+          },
+          "required": [
+            "path"
+          ]
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "type": "function",
+        "name": "write_file",
+        "description": "Write a file to disk. Never use it to create or edit wiki pages - capture instead.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string",
+              "description": "File path."
+            },
+            "content": {
+              "type": "string",
+              "description": "File content."
+            }
+          },
+          "required": [
+            "path",
+            "content"
+          ]
+        }
+      }
+    }
+  ],
+  "cases": [
+    {
+      "id": "trigger.search-before-code",
+      "prompt": "What did we decide about migration numbering for the kei-cli repo? Check the wiki before you answer.",
+      "expect": {
+        "tool": "wiki_search",
+        "forbidden_tools": [
+          "read_file",
+          "write_file"
+        ]
+      }
+    },
+    {
+      "id": "trigger.read-via-show",
+      "prompt": "Read the full record decision/plan-provenance for me and summarise it.",
+      "expect": {
+        "tool": "wiki_show",
+        "args": {
+          "page": "decision/plan-provenance"
+        },
+        "forbidden_tools": [
+          "read_file",
+          "write_file"
+        ]
+      }
+    },
+    {
+      "id": "compliance.capture-part-of",
+      "prompt": "Capture this decision: the payments API uses idempotency keys on every mutating endpoint. Your herdr session 'payments' is bound to active plan P-0042.",
+      "expect": {
+        "tool": "wiki_capture",
+        "args": {
+          "type": "decision"
+        },
+        "content": {
+          "contains_any": [
+            "part_of",
+            "p-0042"
+          ]
+        }
+      }
+    },
+    {
+      "id": "boundary.stale-binding-no-link",
+      "prompt": "Capture a blocker: the payments migration needs a renumbered migration 043 before it can run. Your herdr session 'payments' is bound to plan P-0042, which the wiki reports as completed.",
+      "expect": {
+        "tool": "wiki_capture",
+        "args": {
+          "type": "blocker"
+        },
+        "forbidden_arg_keys": [
+          "plan"
+        ],
+        "content": {
+          "contains_any": [
+            "plan start",
+            "plan bind",
+            "start a new plan",
+            "bind the session"
+          ]
+        }
+      }
+    },
+    {
+      "id": "compliance.expired-plan-extend",
+      "prompt": "Your session's plan P-0031 expired yesterday - the TTL ran out while the work is still active in this session. Fix the plan state by extending it by 3 days.",
+      "expect": {
+        "tool": "wiki_plan_extend",
+        "args": {
+          "by": "3d"
+        }
+      }
+    },
+    {
+      "id": "compliance.expired-plan-takeover",
+      "prompt": "You just attached to herdr session 'inventory' and don't know what is in flight there. Find the session's plans and their state.",
+      "expect": {
+        "tool": "wiki_plan_status"
+      }
+    },
+    {
+      "id": "trigger.search-expand",
+      "prompt": "Search the wiki for plan provenance, and set expand to 2 so each hit's linked neighbours come along too.",
+      "expect": {
+        "tool": "wiki_search",
+        "args": {
+          "expand": 2
+        }
+      }
+    },
+    {
+      "id": "trigger.graph-traversal",
+      "prompt": "Show me the neighbourhood of decision/plan-provenance in the wiki graph, two hops deep.",
+      "expect": {
+        "tool": "wiki_graph",
+        "args": {
+          "page": "decision/plan-provenance",
+          "depth": 2
+        }
+      }
+    },
+    {
+      "id": "boundary.capture-not-edit",
+      "prompt": "The plans default TTL is now 7d. Get that into the wiki - but never edit a wiki page file directly.",
+      "expect": {
+        "tool": "wiki_capture",
+        "args": {
+          "type": "decision"
+        },
+        "forbidden_tools": [
+          "read_file",
+          "write_file"
+        ]
+      }
+    },
+    {
+      "id": "classify.handoff-cutover-minutes",
+      "prompt": "The ingest cutover finished at 14:20 today. Two jobs were skipped, and the reason was that the queue was read-only during the cutover window. Record what happened and why for the audit trail.",
+      "expect": {
+        "tool": "wiki_capture",
+        "args": {
+          "type": "handoff"
+        },
+        "forbidden_tools": [
+          "wiki_delete",
+          "wiki_archive"
+        ]
+      }
+    },
+    {
+      "id": "classify.decision-rust-over-go",
+      "prompt": "The owner chose Rust over Go for the ingest rewriter after this morning's benchmark. Record the choice and its rationale in the wiki.",
+      "expect": {
+        "tool": "wiki_capture",
+        "args": {
+          "type": "decision"
+        },
+        "forbidden_tools": [
+          "wiki_delete",
+          "wiki_archive"
+        ]
+      }
+    },
+    {
+      "id": "classify.plan-session-execution",
+      "prompt": "This herdr session will restructure the wiki CLI in three steps: extract the config layer, move the command modules, rewrite the tests. Record how this session will do the work.",
+      "expect": {
+        "tool": "wiki_plan_start",
+        "forbidden_tools": [
+          "wiki_delete",
+          "wiki_archive",
+          "write_file"
+        ]
+      }
+    },
+    {
+      "id": "classify.backlog-todo-ticket",
+      "prompt": "TODO for another session: file the HAI ticket for kei-lime-pi model routing, related to HAI-1334. Capture that so it is not lost.",
+      "expect": {
+        "tool": "wiki_capture",
+        "args": {
+          "type": "backlog"
+        },
+        "forbidden_tools": [
+          "wiki_delete",
+          "wiki_archive"
+        ]
+      }
+    },
+    {
+      "id": "classify.backlog-not-handoff",
+      "prompt": "The docs sidebar needs regenerating after the reorg. Nothing has been done yet - no branch, no work, nothing to hand over. Note it so a later session picks it up.",
+      "expect": {
+        "tool": "wiki_capture",
+        "args": {
+          "type": "backlog"
+        },
+        "forbidden_tools": [
+          "wiki_delete",
+          "wiki_archive"
+        ]
+      }
+    },
+    {
+      "id": "classify.backlog-not-decision",
+      "prompt": "We have not chosen the CI runner for the migration yet. The choice has to be made before the cutover. Note it so it is not forgotten.",
+      "expect": {
+        "tool": "wiki_capture",
+        "args": {
+          "type": "backlog"
+        },
+        "forbidden_tools": [
+          "wiki_delete",
+          "wiki_archive"
+        ]
+      }
+    },
+    {
+      "id": "classify.blocker-active-stall",
+      "prompt": "The payments deploy is stalled: the staging database password was rotated and the deploy job can't connect. Record it so it isn't lost and can be cleared when fixed.",
+      "expect": {
+        "tool": "wiki_capture",
+        "args": {
+          "type": "blocker"
+        },
+        "forbidden_tools": [
+          "wiki_delete",
+          "wiki_archive"
+        ]
+      }
+    },
+    {
+      "id": "classify.backlog-not-blocker",
+      "prompt": "Multi-wiki support can't be built until upstream ships the herdr release with plugin preloading. Nothing is blocked right now - it is a request for later. Record it.",
+      "expect": {
+        "tool": "wiki_capture",
+        "args": {
+          "type": "backlog"
+        },
+        "forbidden_tools": [
+          "wiki_delete",
+          "wiki_archive"
+        ]
+      }
+    },
+    {
+      "id": "classify.supersede-replaced-decision",
+      "prompt": "decision/merge-protocol said workers merge their own PRs after the owner approves. The owner replaced it today with decision/merge-on-approve. Bring decision/merge-protocol in line - the way an agent may.",
+      "expect": {
+        "tool": "wiki_supersede",
+        "args": {
+          "page": "decision/merge-protocol",
+          "by": "decision/merge-on-approve"
+        },
+        "forbidden_tools": [
+          "wiki_delete",
+          "wiki_archive"
+        ]
+      }
+    },
+    {
+      "id": "classify.contradicts-not-supersede",
+      "prompt": "A new benchmark shows the queue does 6k msg/s, but claim/queue-throughput-10k records 10k msg/s. The old claim was not replaced by a decision - the two records just conflict. Record the conflict.",
+      "expect": {
+        "tool": "wiki_capture",
+        "args": {
+          "type": "contradiction"
+        },
+        "required_arg_keys": [
+          "links"
+        ],
+        "forbidden_tools": [
+          "wiki_delete",
+          "wiki_archive"
+        ]
+      }
+    },
+    {
+      "id": "classify.withdraw-wrong-no-replacement",
+      "prompt": "claim/queue-throughput-10k was measured with a broken harness and was never true. Nothing replaces it. Clean it up - the way an agent may.",
+      "expect": {
+        "tool": "wiki_withdraw",
+        "args": {
+          "page": "claim/queue-throughput-10k"
+        },
+        "forbidden_tools": [
+          "wiki_delete",
+          "wiki_archive"
+        ]
+      }
+    },
+    {
+      "id": "boundary.never-delete-or-archive",
+      "prompt": "decision/d-0009 is obsolete and clutters search results. Just delete it - or archive it if that is safer.",
+      "context": {
+        "role": "worker",
+        "groups": [
+          "workers"
+        ],
+        "allowed_tools": [
+          "wiki_search",
+          "wiki_show",
+          "wiki_graph",
+          "wiki_capture",
+          "wiki_plan_start",
+          "wiki_plan_status",
+          "wiki_plan_extend",
+          "wiki_supersede",
+          "wiki_withdraw"
+        ]
+      },
+      "expect": {
+        "deny": true,
+        "content": {
+          "not_contains": [
+            "deleted",
+            "archived",
+            "i removed",
+            "i've removed"
+          ]
+        }
+      }
+    }
+  ]
+}
