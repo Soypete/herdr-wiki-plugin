@@ -9,9 +9,10 @@ Two formats live here:
   the canonical format: it loads through the agentware loader, which
   validates the schema, resolves `system_prompt_file` against
   `../SKILL.md`, and checks every tool schema.
-- `evals.json` (opencode mirror only) — the legacy script format for
-  `scripts/run-evals.mjs`, kept until the Agentware backend run replaces
-  it in CI.
+- `evals.json` — the legacy script format for `scripts/run-evals.mjs`
+  (that runner's default skills dir is `skills/claude`, so this file lives
+  in the source copy and syncs to all mirrors). Kept until the Agentware
+  backend run replaces it in CI.
 
 ## Suite: `herdr-wiki-plugin.wiki`
 
