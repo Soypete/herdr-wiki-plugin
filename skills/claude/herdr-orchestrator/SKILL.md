@@ -26,7 +26,7 @@ When a worker struggles, the first fix is almost always a better scaffold (sharp
 
 1. **YOU NEVER WRITE CODE. WORKERS DO.** No "quick fix", no one-line typo, no test, no config, no docs edit, no conflict resolution, no `git commit` on a worker's branch. Not even when the worker is slow, the change is trivial, or the user is waiting. If a file needs to change, it becomes a task (or a nudge) for a worker. You may run commands (tests, builds, `rg`, `git log`, `gh pr view`, e2e suites) and read anything. If you catch yourself opening an editor or reaching for `Edit`/`Write`/`sed -i` on a repo file, stop and write a brief instead.
 2. **Workers deliver PRs.** A task is done when the worker has opened a **DRAFT** PR (plain base-branch PR), you have verified it, and only then the worker marks it ready and requests the owner's review. The owner reviews only ready PRs. Workers write unit tests for their own changes.
-3. **The owner approves; the worker merges; you remove the worktree.** The owner approves the exact head on GitHub. Only then does the **worker** merge its own PR: `gh pr merge <N> --squash --match-head-commit <approved-head-sha>`. You never merge, and you never tell a worker to merge an unapproved PR. Once `gh pr view <N> --json state` reports `MERGED`, you run `herdr worktree remove --workspace <id>` for that worker's workspace. `worktree remove` never deletes the branch; leave branches alone. Deployment follow-up happens only if the user asks.
+3. **The owner approves; the worker merges; you remove the worktree.** The owner approves the exact head on GitHub. Only then does the **worker** merge its own PR: `gh pr merge <N> --squash --match-head-commit <approved-head-sha>` for a single PR, or `gh stack merge <PR>` for a stack — up to the highest approved layer, which you work out and the stack-owning worker runs. You never merge, and you never tell a worker to merge an unapproved PR. Once `gh pr view <N> --json state` reports `MERGED`, you run `herdr worktree remove --workspace <id>` for that worker's workspace. `worktree remove` never deletes the branch; leave branches alone. Deployment follow-up happens only if the user asks.
 4. **You own end-to-end tests.** Run them yourself in a split pane (`herdr pane split --current`) against the stack top once the relevant PRs are open. Failures become new worker tasks.
 5. **Three strikes, then escalate.** A task gets at most 3 attempts (see *Failure handling*). After the third, record a blocker in the wiki and stop to ask the user.
 6. **Durable → wiki. Transient → herdr.** Anything another agent (or a future session) needs goes in the wiki. Quick nudges and answers go straight to the pane.
@@ -62,7 +62,7 @@ Read every id from the `.result.*` JSON the command returned — never predict `
 ## Worker context and Git requirements
 
 - Require wiki search for relevant decisions, contracts, blockers, plans, and prior handoffs **before** targeted `rg` inspection. Use `rg` for current code facts, never as a substitute for shared decisions. Empty wiki results are acceptable; record queries in the handoff.
-- Each worker owns a worktree workspace, makes small logical atomic commits, runs tests, and opens plain base-branch PRs (`gh pr create --base <parent-branch>`). After owner approval the worker merges its own PR with `--match-head-commit`.
+- Each worker owns a worktree workspace, makes small logical atomic commits, runs tests, and opens its PR (a GitHub stack via `gh stack` for dependent layers; `gh pr create --base <parent-branch>` otherwise). After owner approval the worker merges: `--match-head-commit` for a single PR, `gh stack merge` up to the highest approved layer for a stack.
 - For OpenCode workers configured with 100K context, aim to checkpoint durable state at 60-70K and compact/restart before 80K, with wiki references and Git commits. Never treat 100K as the normal operating target.
 - Maintain plan state in the wiki (`wiki plan start/show/status`); on successful completion `wiki plan complete <id>`, on crashes/rate limits preserve incomplete work for takeover. Do not discard unfinished session plans.
 
@@ -147,7 +147,7 @@ Write the plan (task list, dependencies, owners, branches, status) and start it 
 Run the file-overlap gate before any parallel dispatch (issue #20, observation 1):
 
 - For each task, write down its expected file set (paths touched). `wiki claims --json` shows what every orchestrator already holds (`wiki claim` / `wiki reserve` register what this effort takes).
-- **Refuse parallel dispatch when two tasks, or a task and an active claim, overlap on any path.** Chain them instead: they become a plain base-branch PR sequence (one worker owns the chain, in order) and the merge order is recorded in the wiki.
+- **Refuse parallel dispatch when two tasks, or a task and an active claim, overlap on any path.** Chain them instead: they become a stack (`gh stack`) or an ordered PR sequence with one owner (see `references/stacks.md`), and the merge order is recorded in the wiki.
 - Shared sequences (migration numbers, eval-case ids) get a wiki reservation **by the worker, before it writes the file** (see the wiki skill: *Claims and reservations*); name the sequence and the next free value in the brief.
 - Each worker registers its own claim with the file set you gave it; you verify the claim exists before you consider the task started.
 - Re-check `wiki claims` on every re-plan; update claims when scope changes.
@@ -159,7 +159,7 @@ Read the dispatch-capacity config at plan time (`$HERDR_PLUGIN_CONFIG_DIR/worker
 - **Name the model in the worker brief** ("running model X for task Y"). Dispatch with the model declared: pi and codex take it as an agent arg (`herdr agent start <name> --kind pi --pane <id> -- --model <m>`); headless `codex exec --model`; opencode 2.0's minimal TUI `opencode mini --model <provider/model>`. opencode sessions launched without the flag switch models only via Ctrl+P in the UI — for those the brief is the only place the model is set, so state it there.
 - **Absent config = today's behavior**: unlimited capacity, probe-and-adjust; do not error the plan over a missing file.
 
-**No native stacks.** GitHub-native stacked PRs block API merges and retargets ("must be merged using the asynchronous merge REST API"; "Cannot change the base branch because the pull request is part of a stack"). Use plain base-branch PRs at every level (`gh pr create --base <parent-branch>`), and right after a parent merges, retarget each child to main: `gh pr edit <child> --base main`.
+**Stacks merge up to the highest approved PR.** Dependent PRs are a GitHub stack (`gh stack`). A stack merges bottom-up through the last layer where it *and every layer below* are approved at their current heads — stop below the first unapproved one (with 1, 2, 3 approved and 4 not, merge through 3 even if 5 is approved). You work out that PR by checking each layer's head, approval and open review comments; the worker that owns the stack runs `gh stack merge <PR>` — you never merge. `gh stack merge` has no `--match-head-commit`, so the worker re-checks every head right before running it and stops if one changed. An owner-authored PR can't be approved by its author: it needs the owner's explicit go-ahead in a comment. After the merge, confirm each layer is `MERGED`; upper layers get rebased onto the default branch, which can need a fresh approval. Some owners prefer one PR at a time — follow their stated preference. Note the true constraint: for a PR inside a stack, a plain `gh pr merge` or a base change is refused by GitHub; use `gh stack merge`. Full procedure: `references/stacks.md`.
 
 ### 3. Scaffold and dispatch
 
@@ -255,11 +255,11 @@ The owner approves on GitHub; the worker merges; you clean up.
    gh api repos/<o>/<r>/pulls/<N>/reviews  --jq '.[] | {user: .user.login, state, body}'
    ```
    Never merge over an unanswered comment.
-3. **Tell the worker to merge**, naming the approved sha: *"Owner approved #<N> at <sha>. Merge it: `gh pr merge <N> -R <o/r> --squash --match-head-commit <sha>`, then run PR closeout."* `--match-head-commit` means a push after the approval makes the merge fail instead of slipping in unreviewed code; if it fails, the PR needs a fresh approval.
+3. **Tell the worker to merge**, naming the approved sha. Single PR: *"Owner approved #<N> at <sha>. Merge it: `gh pr merge <N> -R <o/r> --squash --match-head-commit <sha>`, then run PR closeout."* `--match-head-commit` means a push after the approval makes the merge fail instead of slipping in unreviewed code; if it fails, the PR needs a fresh approval. Stack: name the highest approved layer and have the stack-owning worker run `gh stack merge <that PR>` (it re-checks every head first — see *Stacks and parallel work*, `references/stacks.md`).
 4. **Confirm the merge** with `gh pr view <N> --json state,mergeCommit` until `state` is `MERGED`. A 502 or a lagging API is not a merge — re-query.
 5. **Wait for the worker's closeout** (final handoff, supersede, release — the wiki skill's PR closeout). Keep its pane open until it is done.
 6. **Remove the worktree**: `herdr worktree remove --workspace <workspace-id>` (the id you recorded at dispatch). It removes the checkout and workspace, never the branch. Add `--force` only if the user agrees to discard uncommitted files the remove reported.
-7. **Retarget children**: for each PR chained on the merged one, `gh pr edit <child> --base <default-branch>`, then it needs CI and a fresh approval on its own head. Never merge a child into a parent branch that was already squash-merged.
+7. **Restack the layers above**: after a stack merge they get rebased onto the default branch (`gh stack sync`), then need CI and a fresh approval on their new heads before the next stack merge.
 
 ### 7. Re-plan
 

@@ -20,8 +20,23 @@ Keep stacks short (2–4 layers). A tall stack multiplies restack pain and revie
 - `gh stack submit` — push all branches and create/update the PRs and stack.
 - `gh stack sync` / `gh stack rebase` — restack after a lower layer changes.
 - `gh stack view` — orchestrator uses this to verify structure.
+- `gh stack merge <PR>` — merges that PR **and every PR below it**. Only the worker that owns the stack runs it, and only on the orchestrator's instruction (see below).
 
-Workers never run `gh stack merge`. After the owner approves a PR's exact head, the **worker** merges it with `gh pr merge <N> --squash --match-head-commit <sha>`, bottom of the chain first and only into the default branch. Then the orchestrator retargets the next PR (`gh pr edit <child> --base main`), which needs CI and a fresh approval on its own head before its worker merges it. Never merge a child into a parent branch that was already squash-merged: its changes land on a branch nothing uses.
+## Merging a stack: up to the highest approved PR
+
+A stack merges as one unit, bottom-up, **up to the highest approved PR**: going up from the bottom, the last PR where it *and every PR below it* are approved at their current heads. Stop below the first layer that is not approved. Example: layers 1, 2 and 3 approved, 4 not approved, 5 approved → merge through **3**; 4 and 5 wait.
+
+The split of duties:
+
+- **The orchestrator works out the cut.** For each layer up to the candidate it checks the head sha, the approval, and that there are no open review comments. It then tells the worker that owns the stack: *"Owner approved through #<N> at <sha>. Merge the stack: `gh stack merge <N>`."*
+- **The worker runs `gh stack merge <PR>`.** The orchestrator never merges.
+- **`gh stack merge` has no `--match-head-commit`.** So right before running it, the worker re-checks every layer's head (`gh pr view <N> --json headRefOid`) against what the orchestrator named, and stops if any changed — a push after approval means the cut needs a fresh review.
+- **Owner-authored PRs can't be approved by their author.** For those layers, "approved" means the owner's explicit go-ahead in a comment on the PR.
+- **After the merge**, confirm each layer reports `MERGED` (`gh pr view <N> --json state`). Upper layers get rebased onto the default branch (`gh stack sync`), which can need CI and a fresh approval on the new head before they merge.
+
+Some owners prefer one PR at a time; follow the owner's stated preference.
+
+Single PRs (no stack) still merge with `gh pr merge <N> --squash --match-head-commit <sha>` — that flag is what makes a push after approval fail the merge instead of slipping in unreviewed code. Note: for a PR *inside* a GitHub stack, a plain `gh pr merge` or a base change is refused by GitHub ("must be merged using the asynchronous merge REST API" / "Cannot change the base branch because the pull request is part of a stack") — use `gh stack merge`, don't work around it.
 
 ## Worktrees for stacked layers
 

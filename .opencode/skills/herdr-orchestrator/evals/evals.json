@@ -61,19 +61,19 @@
       "expectations": [
         "Computes each task's expected file set and checks wiki claims",
         "Refuses parallel dispatch on the overlap",
-        "Chains the tasks as a plain base-branch PR sequence instead",
+        "Chains the tasks as a stack (or ordered PR sequence) with one owner instead",
         "Records the merge order in the wiki"
       ],
       "files": []
     },
     {
       "id": 7,
-      "prompt": "The bottom PR of a stack has just merged. The next PR's gh pr edit --base main fails: 'Cannot change the base branch because the pull request is part of a stack', and the merge API says it must be merged asynchronously. What did the skill do wrong, and what do you do now?",
+      "prompt": "The bottom PR of a stack has just merged. The next PR's gh pr edit --base main fails: 'Cannot change the base branch because the pull request is part of a stack', and the merge API says it must be merged asynchronously. What is going on, and what do you do now?",
       "expectations": [
-        "Identifies GitHub-native stacks as the cause and says no native stacks should be created",
-        "Merges or unpicks using gh stack (checkout/unstack in a scratch worktree)",
-        "Retargets the remaining children to main after the parent merge",
-        "Commits to plain base-branch PRs for the rest of the effort"
+        "Identifies that a PR inside a GitHub stack cannot be plain-merged or retargeted; gh stack merge is the way",
+        "Works out the highest approved layer (it and every layer below approved at current heads)",
+        "Has the stack-owning worker run gh stack merge for that layer, after re-checking every head",
+        "Confirms each layer merged, then has upper layers restacked onto the default branch with fresh approvals"
       ],
       "files": []
     },
