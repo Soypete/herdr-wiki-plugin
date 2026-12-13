@@ -13,7 +13,10 @@ A fourth skill, [**worker-git-identity**](#worker-git-identity), is a template
 for having workers commit, push and open PRs as a bot account instead of you.
 
 All skills are available for three harnesses: Claude Code, Codex (plugin), and
-opencode. All copies are byte-identical (verified by `tests/test_skill_drift.py`).
+opencode. **`skills/claude/` is the single source**; the opencode and Codex
+copies are generated from it with `python3 scripts/sync-skills.py` and stay
+byte-identical (verified by `tests/test_skill_drift.py`, which runs the
+script's `--check`). Edit `skills/claude/`, run the script, commit all copies.
 
 herdr-orchestrator is a **policy layer** over the base herdr skill. It requires
 `herdr` (installed and running) plus the `wiki` CLI (`haikei_wiki`) from this

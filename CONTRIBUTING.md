@@ -16,7 +16,15 @@ Use test-driven development for behavior changes: write a meaningful failing tes
 
 ## Skills, evals and vocabulary
 
-Edit the canonical skills under `skills/claude` first, then mirror changes to the corresponding Codex and other distributed copies so they do not drift. Review the agentware `suite.json` cases under `skills/**/evals` when changing a skill. For manual evaluation instructions see [`evals/README.md`](evals/README.md).
+`skills/claude/` is the single source for every skill. Edit it, then run
+`python3 scripts/sync-skills.py` to regenerate the opencode (`.opencode/skills/`)
+and Codex plugin (`skills/codex/plugins/herdr-wiki/skills/`) copies, and commit
+all copies together — they stay committed because `npx skills add`, opencode
+and Codex read them from this repo. Never edit a mirror copy by hand; the
+drift tests run `scripts/sync-skills.py --check` and fail CI on any
+difference (`python3 scripts/sync-skills.py --check` locally).
+Review the agentware `suite.json` cases under `skills/**/evals` when changing
+a skill. For manual evaluation instructions see [`evals/README.md`](evals/README.md).
 
 Changes to the closed capture vocabulary are owner decisions. Propose a type or predicate with its purpose and examples for review; do not silently invent or normalize terms.
 
