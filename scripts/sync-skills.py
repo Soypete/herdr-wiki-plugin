@@ -17,8 +17,11 @@ Usage:
                                              # differences if anything drifted
 
 The script is standard-library only and only ever touches files inside the
-four skill folders in the two mirror directories. It deletes files in a mirror
-skill folder that the source no longer has, so removals propagate.
+skill folders of the two mirror directories. It deletes files in a mirror
+skill folder that the source no longer has, so removals propagate. A skill
+folder that exists in a mirror but not in skills/claude/ (an orphan) is never
+deleted automatically: --check reports it and exits 1; sync mode prints a
+warning naming it and exits 1, leaving the decision to a person.
 
 Exclusions (deliberate, not drift):
   - __pycache__/ and *.pyc are never copied.
@@ -94,6 +97,18 @@ def main():
 
     skills = source_skills()
     problems = []
+    orphans = []
+
+    # Orphan check: a skill folder in a mirror that the source no longer has.
+    for mirror in MIRRORS:
+        if not os.path.isdir(mirror):
+            continue
+        rel_mirror = os.path.relpath(mirror, REPO_ROOT)
+        for d in sorted(os.listdir(mirror)):
+            if d.startswith(".") or not os.path.isdir(os.path.join(mirror, d)):
+                continue
+            if d not in skills:
+                orphans.append(f"{rel_mirror}/{d}")
 
     for skill in skills:
         src = os.path.join(SOURCE, skill)
@@ -120,11 +135,20 @@ def main():
                     for c in changed:
                         print(f"  {c}")
 
+    if orphans:
+        verb = "exists in a mirror but not in skills/claude" if args.check else \
+            "WARNING: skill folder exists in a mirror but not in the source; NOT deleting it"
+        print(verb + ":", file=sys.stderr)
+        for o in orphans:
+            print(f"  {o}", file=sys.stderr)
+
     if args.check and problems:
         print("Skill copies have drifted from skills/claude (run scripts/sync-skills.py):",
               file=sys.stderr)
         for p in problems:
             print(f"  {p}", file=sys.stderr)
+
+    if orphans or (args.check and problems):
         return 1
     if not args.check:
         print("Sync complete: mirror copies match skills/claude.")

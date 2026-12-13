@@ -40,7 +40,7 @@ Write each brief to `$BRIEFS/<name>.md` (a scratch directory), then send it with
 - Worktree workspace: <path> (herdr workspace <workspace-id>, created for you; do not create or remove worktrees)   Branch: <branch>   Base: <parent-branch>
 - Plan: <P-NNNN>. Your captures link `part_of` it automatically through the herdr session `<session>`. If `wiki capture` warns about a stale or missing binding, pass `--plan <P-NNNN>` and tell the orchestrator.
 - Bash/test runs: in this pane, or a split (`herdr pane split --current --direction right --cwd <path> --no-focus`). Never start another agent here.
-- PR: dependent layers are a GitHub stack (`gh stack`); otherwise open it as a **DRAFT** (`gh pr create --draft --base <parent-branch>`). The orchestrator verifies the draft; only then do you mark it ready and request the owner's review.
+- PR: dependent layers are a GitHub stack (`gh stack`, submitted as drafts with `gh stack submit --draft`); otherwise open it as a **DRAFT** (`gh pr create --draft --base <parent-branch>`). The orchestrator verifies the draft; only then do you mark it ready and request the owner's review.
 
 ## Done means
 1. Unit tests cover the change, including <specific cases>.
@@ -66,7 +66,7 @@ Every brief ends with this **footer** — the coordination terms the worker agre
 ```markdown
 ## Footer
 - **Files I own (claim):** <exact files/dirs from Scope>. Register them yourself before editing, per the wiki skill (*Claims and reservations*): `wiki claims --repo <r> --paths '<globs>'` first, then `wiki claim --repo <r> --paths '<globs>' --pr <n> --branch <b> --owner <your name> --expires 7d`, and `wiki release <id>` when the PR merges. For any ordered value (migration number, eval-case id) use `wiki reserve` BEFORE writing the file; the next free value is: <value>.
-- **PR shape:** dependent layers are a GitHub stack (`gh stack`); otherwise a plain base-branch PR opened as a DRAFT (`gh pr create --draft --base <parent-branch>`).
+- **PR shape:** dependent layers are a GitHub stack (`gh stack`, submitted as drafts with `gh stack submit --draft`); otherwise a plain base-branch PR opened as a DRAFT (`gh pr create --draft --base <parent-branch>`).
 - **Review:** the draft is not done until the orchestrator verifies it; only then do you mark it ready (`gh pr ready <N>`) and request review from the owner — the owner reviews only ready PRs. Check `gh pr view <N> --json author` shows the worker identity (bot), not you: GitHub will not let an author approve their own PR; if it shows the owner, you used plain `gh` — re-open through the worker-git-identity skill's wrapper. If an agent review is wanted, a pi reviewer reads your handoff and captures an `ack` or a `blocker` (`answers:` your handoff); fix a blocker and capture a new handoff.
 - **Merge after approval:** you merge your own PR, and only after the orchestrator relays the owner's approval of a specific head: `gh pr merge <N> -R <owner>/<repo> --squash --match-head-commit <sha>` for a single PR; if you own a stack, run `gh stack merge <PR>` for the highest approved layer — re-check every layer's head right before running it and stop if one changed. If a merge fails because a head moved, stop and say so; the PR needs a fresh approval. Never merge an unapproved PR, never `--admin`. The orchestrator removes your worktree after the merge; you never delete branches.
 - **Scope discipline:** if I would touch a file outside my claim, stop and reply "OUT-OF-SCOPE: <file>" instead of editing it.
@@ -112,7 +112,7 @@ Web clients currently log users out when the access token expires. This endpoint
 ## Environment
 - Worktree workspace: ~/.herdr/worktrees/app/token-refresh-api (workspace w4)   Branch: token-refresh-api   Base: main
 - Plan: P-0042 (herdr session `token-refresh`; captures link `part_of` it automatically).
-- PR: `gh stack` for dependent layers; otherwise `gh pr create --base main`.
+- PR: dependent layers are a GitHub stack (`gh stack`, submitted as drafts with `gh stack submit --draft`); otherwise `gh pr create --draft --base main`.
 
 ## Done means
 1. Unit tests for: valid refresh, expired refresh token, reused (rotated-out) refresh token.
