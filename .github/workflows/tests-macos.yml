@@ -1,0 +1,39 @@
+name: tests (macOS)
+
+# Separate from tests.yml because GitHub-hosted macOS runners are often not
+# available: the job is then cancelled before any step runs, which would turn
+# pull requests red although no test failed. So there is no pull_request
+# trigger here. Run it by hand to check a branch on macOS.
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "23 5 * * 0" # Sundays, 05:23 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# No concurrency group: runs never cancel or replace each other.
+
+jobs:
+  pytest:
+    name: pytest (macos-latest, 3.13)
+    runs-on: macos-latest
+    timeout-minutes: 10
+    # Keep these steps the same as in tests.yml.
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: Check skill copies are in sync
+        run: python3 scripts/sync-skills.py --check
+      - name: Install
+        if: ${{ !cancelled() }}
+        run: python -m pip install -e ".[dev]"
+      - name: Run tests
+        if: ${{ !cancelled() }}
+        run: python -m pytest -q
