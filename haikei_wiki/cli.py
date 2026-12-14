@@ -35,7 +35,14 @@ from .audit import (
     run_audit,
     structural_audit,
 )
-from .capture import Capture, CaptureError, CaptureInbox, wiki_root
+from .capture import (
+    Capture,
+    CaptureError,
+    CaptureInbox,
+    WikiSelectionError,
+    select_wiki,
+    wiki_root,
+)
 from .cleanup import ArchiveResult, CleanupError, archive_inbox, archive_page, delete_inbox, delete_page, restore
 from .context import parse_provenance, resolve_worktree
 from .lifecycle import (
@@ -1221,8 +1228,55 @@ def _resolve_page(page_path: str) -> Path:
     return p if p.is_absolute() else wiki_root() / p
 
 
+def _extract_wiki(argv: list[str]) -> tuple[str | None, list[str]]:
+    """Pull the global ``--wiki <name>`` (or ``--wiki=<name>``) out of argv.
+
+    It is accepted before or after the subcommand for every wiki command, so
+    it is taken out before argparse sees the rest.
+    """
+    name = None
+    rest = []
+    i = 0
+    while i < len(argv):
+        arg = argv[i]
+        if arg == "--wiki":
+            if i + 1 >= len(argv):
+                raise WikiSelectionError("--wiki needs a wiki name")
+            name = argv[i + 1]
+            i += 2
+            continue
+        if arg.startswith("--wiki="):
+            name = arg[len("--wiki="):]
+            i += 1
+            continue
+        rest.append(arg)
+        i += 1
+    return name, rest
+
+
 def main(argv=None) -> int:
-    parser = argparse.ArgumentParser(prog="haikei-wiki", description=__doc__)
+    argv = list(sys.argv[1:] if argv is None else argv)
+    try:
+        wiki_name, argv = _extract_wiki(argv)
+    except WikiSelectionError as e:
+        print(f"wiki: {e}", file=sys.stderr)
+        return 2
+    select_wiki(wiki_name)
+    if wiki_name is not None:
+        # Validate now: an unknown name must fail before any command runs,
+        # never silently fall back to another wiki.
+        try:
+            wiki_root()
+        except WikiSelectionError as e:
+            print(f"wiki: {e}", file=sys.stderr)
+            return 2
+
+    parser = argparse.ArgumentParser(
+        prog="haikei-wiki",
+        description=__doc__,
+        epilog="Every command also accepts --wiki <name> to pick a named wiki "
+        "from [wikis.roots] in wiki.toml.",
+    )
     sub = parser.add_subparsers(dest="cmd", required=True)
 
     p_search = sub.add_parser("search", help="search the wiki (agent-context lookup)")

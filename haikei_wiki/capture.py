@@ -30,6 +30,10 @@ class CaptureError(ValueError):
     pass
 
 
+class WikiSelectionError(ValueError):
+    """An explicit wiki name does not resolve to a configured wiki."""
+
+
 @dataclass
 class Capture:
     title: str
@@ -61,9 +65,62 @@ class Capture:
         }
 
 
-def wiki_root() -> Path:
+_selected_wiki: str | None = None
+
+
+def select_wiki(name: str | None) -> None:
+    """Record the process-wide ``--wiki`` choice (highest precedence)."""
+    global _selected_wiki
+    _selected_wiki = name
+
+
+def selected_wiki() -> str | None:
+    return _selected_wiki
+
+
+def wiki_root(name: str | None = None) -> Path:
+    """The wiki root for this process.
+
+    First match wins: an explicit ``--wiki <name>`` (via ``name`` or
+    select_wiki), ``WIKI_PATH``, ``[wikis] default`` in wiki.toml, then
+    ``~/code/wiki``. An unknown ``name`` raises WikiSelectionError listing
+    the configured names: it never falls back to another wiki.
+    """
+    chosen = name if name is not None else _selected_wiki
+    if chosen is not None:
+        return _named_wiki(chosen)
     env = os.environ.get("WIKI_PATH")
-    return Path(env) if env else Path.home() / "code" / "wiki"
+    if env:
+        return Path(env)
+    from . import config as config_mod
+
+    try:
+        cfg = config_mod.load_config()
+    except config_mod.ConfigError:
+        # Root selection never read wiki.toml before named wikis existed:
+        # a broken config must not break every command. Commands that care
+        # (organize, plan) report it themselves; --wiki still errors loudly.
+        return Path.home() / "code" / "wiki"
+    if cfg.wikis.default:
+        return _named_wiki(cfg.wikis.default, cfg)
+    return Path.home() / "code" / "wiki"
+
+
+def _named_wiki(name: str, cfg=None) -> Path:
+    from . import config as config_mod
+
+    if cfg is None:
+        try:
+            cfg = config_mod.load_config()
+        except config_mod.ConfigError as e:
+            raise WikiSelectionError(f"bad wiki.toml: {e}") from e
+    name = str(name)
+    if name not in cfg.wikis.roots:
+        known = ", ".join(sorted(cfg.wikis.roots)) or "(none configured)"
+        raise WikiSelectionError(
+            f"unknown wiki {name!r}; configured wikis: {known}"
+        )
+    return Path(os.path.expanduser(cfg.wikis.roots[name]))
 
 
 def log_append(log_file: Path, entry: str) -> None:

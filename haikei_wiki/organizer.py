@@ -67,6 +67,21 @@ def state_dir() -> Path:
     return Path.home() / ".local" / "state" / "herdr" / "plugins" / "herdr.wiki"
 
 
+def organize_lock_path(wiki_path: Path | None = None) -> Path:
+    """The single-writer lock for one wiki, in the plugin state dir.
+
+    The lock deliberately lives outside the wiki (state is per machine, the
+    wiki may be shared or synced), but it is keyed by the wiki root so two
+    named wikis each get their own lock: organizing one never blocks the
+    other. The digest keeps the name stable and filesystem-safe.
+    """
+    import hashlib
+
+    wiki = Path(wiki_path) if wiki_path else wiki_root()
+    digest = hashlib.sha1(str(wiki.resolve()).encode("utf-8")).hexdigest()[:12]
+    return state_dir() / f"organize-{digest}.lock"
+
+
 class _Lock:
     def __init__(self, path: Path, stale_after: float = 300.0):
         self.path = path
@@ -201,7 +216,7 @@ def organize(
         vocab = load_vocabulary()
 
     inbox = CaptureInbox(wiki_path)
-    lock = _Lock(lock_path or (state_dir() / "organize.lock"))
+    lock = _Lock(lock_path or organize_lock_path(inbox.wiki_path))
     lock.acquire()
     try:
         return _organize_locked(inbox, vocab)

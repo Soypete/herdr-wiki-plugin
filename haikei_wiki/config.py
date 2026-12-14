@@ -12,6 +12,17 @@ Follows the workers_config.py pattern: absent file = today's behavior.
     [plans]
     default_ttl = "7d"            # wiki plan start default (flag overrides)
 
+    [wikis]
+    default = "personal"         # wiki used when WIKI_PATH is unset
+
+    [wikis.roots]
+    personal = "~/code/wiki"
+    work = "~/code/work-wiki"
+
+Wiki selection order (first match wins): `--wiki <name>`, `WIKI_PATH`,
+`[wikis] default`, then `~/code/wiki`. An unknown `--wiki` name is an error
+that lists the configured names; it never falls back to another wiki.
+
 Mode semantics:
 
 - **on-capture** — after each capture, when pending records reach
@@ -60,10 +71,17 @@ class PlansConfig:
 
 
 @dataclass
+class WikisConfig:
+    default: str | None = None
+    roots: dict = field(default_factory=dict)
+
+
+@dataclass
 class WikiConfig:
     source: Path | None
     organize: OrganizeConfig = field(default_factory=OrganizeConfig)
     plans: PlansConfig = field(default_factory=PlansConfig)
+    wikis: WikisConfig = field(default_factory=WikisConfig)
 
 
 def config_path() -> Path:
@@ -122,8 +140,31 @@ def load_config(path: Path | None = None) -> WikiConfig:
     default_ttl = str(plans_tbl.get("default_ttl", "7d"))
     duration_seconds(default_ttl, "plans.default_ttl")
 
+    wikis_tbl = data.get("wikis") or {}
+    if not isinstance(wikis_tbl, dict):
+        raise ConfigError("[wikis] must be a TOML table")
+    roots_val = wikis_tbl.get("roots") or {}
+    if not isinstance(roots_val, dict):
+        raise ConfigError("[wikis.roots] must be a TOML table of name = path")
+    roots = {}
+    for name, root in roots_val.items():
+        if not isinstance(root, str) or not root.strip():
+            raise ConfigError(
+                f"wikis.roots.{name} must be a non-empty path string, got {root!r}"
+            )
+        roots[str(name)] = root.strip()
+    default_wiki = wikis_tbl.get("default")
+    if default_wiki is not None:
+        default_wiki = str(default_wiki).strip()
+        if default_wiki not in roots:
+            raise ConfigError(
+                f"wikis.default {default_wiki!r} is not one of the configured "
+                f"wikis: {', '.join(sorted(roots)) or '(none)'}"
+            )
+
     return WikiConfig(
         source=p,
         organize=OrganizeConfig(auto=auto, mode=mode, min_pending=min_pending, interval=interval),
         plans=PlansConfig(default_ttl=default_ttl),
+        wikis=WikisConfig(default=default_wiki, roots=roots),
     )

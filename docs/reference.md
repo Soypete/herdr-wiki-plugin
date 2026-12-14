@@ -192,7 +192,8 @@ wiki delete inbox rec-1
 
 | Setting | Where | Default |
 | --- | --- | --- |
-| Wiki root | `WIKI_PATH` env var | `~/code/wiki` |
+| Wiki root | `--wiki <name>` flag, then `WIKI_PATH` env var, then `[wikis] default`, then `~/code/wiki` | `~/code/wiki` |
+| Named wikis | `[wikis]` table in `$HERDR_PLUGIN_CONFIG_DIR/wiki.toml` | none |
 | Capture vocabulary | `$HERDR_PLUGIN_CONFIG_DIR/tbox.toml` | seeded from `haikei_wiki/starter_tbox.toml` on first run |
 
 Find your config dir with:
@@ -202,6 +203,40 @@ herdr plugin config-dir herdr.wiki
 ```
 
 For migration instructions, see the [README migration guide](https://github.com/Soypete/herdr-wiki-plugin#migrating-from-haikeiwiki).
+
+### Named wikis
+
+One machine can hold more than one wiki, for example one per client or one
+for work and one for personal projects. Name them once in `wiki.toml`:
+
+```toml
+[wikis]
+default = "personal"
+
+[wikis.roots]
+personal = "~/code/wiki"
+work = "~/code/work-wiki"
+```
+
+Then pick one per command with the global `--wiki` flag (it works before or
+after the subcommand, for every `wiki` command):
+
+```
+wiki --wiki work search "deploy"
+wiki --wiki work capture --title "..." --type claim --content "..."
+```
+
+The wiki is chosen in this order, first match wins:
+
+1. `--wiki <name>`
+2. `WIKI_PATH`
+3. `[wikis] default`
+4. `~/code/wiki`
+
+An unknown `--wiki` name is an error that lists the configured names; it
+never falls back to another wiki. Each wiki keeps its own inbox, index,
+claims and organizer lock, so organizing one does not block another. With no
+`[wikis]` table everything behaves as before.
 
 ### Automatic organization
 

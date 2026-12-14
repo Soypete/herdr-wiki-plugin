@@ -9,10 +9,29 @@ machine. That shapes several choices.
 
 ## One wiki per machine
 
-There's one wiki root per machine: `~/code/wiki` by default, or `WIKI_PATH`.
+There's one wiki root per machine by default: `~/code/wiki`, or `WIKI_PATH`.
 Every herdr session, every pane and every harness on that machine reads and
 writes the same directory. That's the point. A Codex worker in one session
 can find the decision a Claude orchestrator recorded in another.
+
+You can also keep several named wikis on one machine (issue #59). Name them
+in `$HERDR_PLUGIN_CONFIG_DIR/wiki.toml`:
+
+```toml
+[wikis]
+default = "personal"
+
+[wikis.roots]
+personal = "~/code/wiki"
+work = "~/code/work-wiki"
+```
+
+Then pick one per command with `wiki --wiki work ...`. The wiki is chosen in
+this order, first match wins: `--wiki <name>`, `WIKI_PATH`, `[wikis] default`,
+then `~/code/wiki`. An unknown name is an error that lists the configured
+names; it never falls back to another wiki. Each wiki has its own inbox,
+index, claims and organizer lock, so two wikis never share state or block
+each other's organize pass. With no `[wikis]` table nothing changes.
 
 It also means:
 
@@ -30,26 +49,21 @@ It also means:
 ## What one wiki per machine rules out
 
 - A team sharing one live wiki between laptops.
-- One machine keeping separate wikis per client or project, with captures
-  routed by repository or session.
+- Picking a wiki automatically from a repository or a herdr session. You can
+  keep several named wikis and choose one with `--wiki`, but the routing
+  itself is still manual (a follow-up to #59).
 - Agents on a remote box (a GPU server, a cloud sandbox) capturing into your
   laptop's wiki.
 
-You can get partway today by pointing `WIKI_PATH` at a different directory
-per shell, but the plugin doesn't know about more than one wiki: search,
-claims and audit only see the root they're given.
+## Multi-wiki
 
-## Multi-wiki is a good first issue
+Named wikis landed in #59: a `[wikis]` table in `wiki.toml` and a global
+`--wiki` flag. Still open, and good follow-ups:
 
-Multi-wiki support is a deliberately open
-[good first issue](https://github.com/Soypete/herdr-wiki-plugin/issues?q=is%3Aissue+label%3A%22good+first+issue%22).
-A reasonable shape:
+- choosing a wiki automatically from the herdr session or the repository;
+- search that spans several roots, with results labelled by root;
+- claims scoped to the wiki that owns the repository;
+- sharing a wiki between machines.
 
-- a `[wikis]` table in `wiki.toml`, naming roots;
-- a way to pick one per herdr session or per repository (the same resolution
-  order plans use: flag, then env, then binding);
-- search that can span several roots, with results labelled by root;
-- claims scoped to the wiki that owns the repository.
-
-If you want to pick it up, read [CONTRIBUTING.md](https://github.com/Soypete/herdr-wiki-plugin/blob/main/CONTRIBUTING.md)
+If you want to pick one up, read [CONTRIBUTING.md](https://github.com/Soypete/herdr-wiki-plugin/blob/main/CONTRIBUTING.md)
 first, then open a draft PR with the config shape before writing much code.
