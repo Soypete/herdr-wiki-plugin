@@ -14,6 +14,8 @@ python3 -m pytest -q
 
 Use test-driven development for behavior changes: write a meaningful failing test, implement the change, and run the relevant tests and the full suite. The runtime uses the Python standard library; development requires pytest.
 
+On every pull request and every push to `main`, CI runs the skill sync check and the full test suite on Linux (Python 3.11, 3.12 and 3.13) and macOS (Python 3.13). The skill evals are not part of CI; run them by hand.
+
 ## Skills, evals and vocabulary
 
 `skills/claude/` is the single source for every skill. Edit it, then run
