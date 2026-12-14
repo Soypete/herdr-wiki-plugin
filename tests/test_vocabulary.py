@@ -1,6 +1,9 @@
 """Closed capture vocabulary: enforcement at the write boundary."""
 
+import errno
 import json
+import os
+import shutil
 from pathlib import Path
 
 import pytest
@@ -9,6 +12,7 @@ from haikei_wiki.vocabulary import (
     Vocabulary,
     VocabularyViolation,
     load_vocabulary,
+    seed_config_dir,
 )
 
 STARTER = Path(__file__).resolve().parent.parent / "haikei_wiki" / "starter_tbox.toml"
@@ -297,3 +301,214 @@ def test_committed_ttl_matches_starter_toml():
         "capture_tbox.ttl drifted from starter_tbox.toml; run "
         "`wiki vocab export --ttl --starter > haikei_wiki/capture_tbox.ttl`"
     )
+
+
+# --- first-run seeding: atomic publish, no partial reads, no clobbering ---
+
+
+def _isolate_config(tmp_path: Path, monkeypatch) -> Path:
+    cfg = tmp_path / "cfg"
+    cfg.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setenv("HERDR_PLUGIN_CONFIG_DIR", str(cfg))
+    return cfg
+
+
+def test_seed_publishes_atomically_never_partial_content(tmp_path, monkeypatch):
+    """tbox.toml is never visible with partial content while seeding.
+
+    The publish step (os.link) is the only moment tbox.toml can appear, so
+    intercept it: by the time it runs, the file must already hold the
+    complete starter bytes. A copyfile-style seed (create an empty file,
+    then fill it) breaks this - a concurrent capture reads it empty or
+    half-written (the CI race on #63).
+    """
+    cfg = _isolate_config(tmp_path, monkeypatch)
+    published = []
+    real_link = os.link
+
+    def checked_link(src, dst, *args, **kwargs):
+        assert Path(src).read_bytes() == STARTER.read_bytes(), (
+            "tbox.toml became visible with partial content"
+        )
+        published.append(Path(dst))
+        return real_link(src, dst, *args, **kwargs)
+
+    monkeypatch.setattr(os, "link", checked_link)
+
+    d = seed_config_dir()
+
+    assert published == [d / "tbox.toml"], (
+        "tbox.toml was created without the atomic publish step"
+    )
+    assert (d / "tbox.toml").read_bytes() == STARTER.read_bytes()
+
+
+def test_seed_keeps_a_tbox_another_process_creates_during_seeding(
+    tmp_path, monkeypatch
+):
+    """A tbox.toml created mid-seeding (between content prep and publish) is
+    kept as is: the publish step fails with FileExistsError, the seeder
+    never overwrites it and discards its own copy.
+    """
+    cfg = _isolate_config(tmp_path, monkeypatch)
+    theirs = (
+        b'[entity_types]\ntheirs = "created by another process mid-seeding"\n\n'
+        b'[link_predicates]\nabout = "points at the target"\n'
+    )
+    real_link = os.link
+
+    def racing_link(src, dst, *args, **kwargs):
+        dst = Path(dst)
+        if not dst.exists():
+            dst.write_bytes(theirs)  # the other process wins the race
+        return real_link(src, dst, *args, **kwargs)
+
+    monkeypatch.setattr(os, "link", racing_link)
+
+    d = seed_config_dir()
+
+    assert (d / "tbox.toml").read_bytes() == theirs
+    assert sorted(p.name for p in d.iterdir()) == ["tbox.toml"], (
+        "the losing seed must not leave temp files behind"
+    )
+
+
+def test_seed_never_overwrites_an_existing_tbox(tmp_path, monkeypatch):
+    cfg = _isolate_config(tmp_path, monkeypatch)
+    custom = '[entity_types]\ncustom = "mine"\n\n[link_predicates]\nabout = "x"\n'
+    (cfg / "tbox.toml").write_text(custom)
+
+    seed_config_dir()
+
+    assert (cfg / "tbox.toml").read_text() == custom
+
+
+# Every errno the no-hardlink fallback must treat as "links unsupported".
+# ENOTSUP is spelled out because on macOS os.link on a filesystem without
+# hard-link support fails with ENOTSUP (45), a different value from
+# EOPNOTSUPP (102); on Linux they are aliases of the same number.
+_NO_HARDLINK_TEST_ERRNOS = [
+    errno.EPERM,
+    errno.ENOTSUP,
+    errno.EOPNOTSUPP,
+    errno.ENOSYS,
+    errno.EXDEV,
+    errno.EMLINK,
+]
+
+
+@pytest.mark.parametrize(
+    "errno_code",
+    _NO_HARDLINK_TEST_ERRNOS,
+    ids=lambda e: errno.errorcode.get(e, str(e)),
+)
+def test_seed_survives_a_filesystem_without_hard_links(tmp_path, monkeypatch, errno_code):
+    """No hard links (some network mounts, macOS exFAT): fall back to a
+    re-checked os.replace, still without clobbering a tbox.toml that
+    exists. Parametrized over every errno the fallback must treat as
+    "links unsupported".
+    """
+    cfg = _isolate_config(tmp_path, monkeypatch)
+
+    def no_hard_links(src, dst, *args, **kwargs):
+        raise OSError(errno_code, "hard links not supported here")
+
+    real_replace = os.replace
+    replaced = []
+
+    def recording_replace(src, dst, *args, **kwargs):
+        replaced.append(Path(dst))
+        return real_replace(src, dst, *args, **kwargs)
+
+    monkeypatch.setattr(os, "link", no_hard_links)
+    monkeypatch.setattr(os, "replace", recording_replace)
+
+    d = seed_config_dir()
+
+    assert (d / "tbox.toml").read_bytes() == STARTER.read_bytes()
+    assert replaced == [d / "tbox.toml"]
+    assert sorted(p.name for p in d.iterdir()) == ["tbox.toml"]
+
+
+def test_no_hardlink_fallback_set_covers_every_tested_errno():
+    """The module's fallback set and this test's explicit errno list must
+    stay in sync: a code missing from the set raises instead of falling
+    back (the macOS ENOTSUP regression this guards against)."""
+    from haikei_wiki.vocabulary import _NO_HARDLINK_ERRNOS
+
+    assert _NO_HARDLINK_ERRNOS == frozenset(_NO_HARDLINK_TEST_ERRNOS)
+
+
+def test_seed_does_not_replace_an_existing_tbox_without_hard_links(
+    tmp_path, monkeypatch
+):
+    """On the no-hardlink fallback the re-check still refuses to overwrite."""
+    cfg = _isolate_config(tmp_path, monkeypatch)
+    custom = '[entity_types]\ncustom = "mine"\n\n[link_predicates]\nabout = "x"\n'
+    (cfg / "tbox.toml").write_text(custom)
+
+    def no_hard_links(src, dst, *args, **kwargs):
+        raise OSError(errno.EPERM, "hard links not supported here")
+
+    monkeypatch.setattr(os, "link", no_hard_links)
+
+    seed_config_dir()
+
+    assert (cfg / "tbox.toml").read_text() == custom
+
+
+def test_seed_removes_the_temp_file_when_publish_fails(tmp_path, monkeypatch):
+    """An unexpected publish error is raised (fail loudly) and leaves no
+    temp file behind in the config dir."""
+    cfg = _isolate_config(tmp_path, monkeypatch)
+
+    def failing_link(src, dst, *args, **kwargs):
+        raise OSError(errno.EIO, "boom")
+
+    monkeypatch.setattr(os, "link", failing_link)
+
+    with pytest.raises(OSError):
+        seed_config_dir()
+
+    assert sorted(p.name for p in cfg.iterdir()) == []
+
+
+def test_seed_file_mode_matches_a_normal_copy(tmp_path, monkeypatch):
+    """The seeded file's mode is what shutil.copyfile would produce
+    (0666 & ~umask) - not 0600, the mode tempfile would give."""
+    cfg = _isolate_config(tmp_path, monkeypatch)
+
+    d = seed_config_dir()
+
+    umask = os.umask(0o022)
+    os.umask(umask)
+    expected = 0o666 & ~umask
+    assert (d / "tbox.toml").stat().st_mode & 0o777 == expected
+
+
+def test_first_run_reader_mid_seed_sees_neither_empty_nor_partial(tmp_path, monkeypatch):
+    """Deterministic first-run race: a second capture that loads its
+    vocabulary inside the seeder's copy window - the destination exists
+    (empty) while the starter content is not there yet - must see either
+    no tbox.toml or a complete one, never the empty file copyfile creates
+    first (the exact ValueError the CI race produced).
+    """
+    cfg = _isolate_config(tmp_path, monkeypatch)
+    real_copyfile = shutil.copyfile
+
+    def two_step_copyfile(src, dst, **kwargs):
+        if Path(dst).name != "tbox.toml":
+            return real_copyfile(src, dst, **kwargs)
+        # The interleaving the old seed allowed: the destination appears
+        # (empty) before its content lands, and another capture loads now.
+        # If it sees an empty or partial file, load_vocabulary raises and
+        # this test fails with the CI race's exact error.
+        with open(dst, "wb"):
+            load_vocabulary()  # the other process, mid-seed
+        return real_copyfile(src, dst, **kwargs)
+
+    monkeypatch.setattr(shutil, "copyfile", two_step_copyfile)
+
+    seed_config_dir()
+
+    assert (cfg / "tbox.toml").read_bytes() == STARTER.read_bytes()

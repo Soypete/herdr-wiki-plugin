@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+### Fixed
+
+- **First-run tbox.toml seeding no longer races concurrent captures.**
+  `seed_config_dir()` copied the starter with `shutil.copyfile`, which
+  creates tbox.toml empty before filling it, so on a fresh setup a second
+  capture could read it empty or half-written and fail (`must define
+  non-empty [entity_types] and [link_predicates] tables` or
+  TOMLDecodeError). The starter is now written to a uniquely named
+  temporary file in the config dir and published with `os.link` + unlink:
+  atomic, and it never overwrites a tbox.toml the user or another process
+  just created (`FileExistsError` means theirs wins). Filesystems without
+  hard links fall back to a re-checked `os.replace`; the temporary file is
+  always removed, also on errors, and the seeded file keeps a normal
+  copy's mode.
+
 ### Changed
 
 - **Organize v2 (PR 8).** Filing is now id-first: `wiki organize` writes
