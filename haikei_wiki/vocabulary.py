@@ -296,12 +296,22 @@ def seed_config_dir() -> Path:
 
 
 # Errnos meaning "this filesystem cannot hard-link these files" (some
-# network mounts, certain container volumes): fall back to a re-checked
-# os.replace. The re-check still refuses to replace a tbox.toml that
-# exists at publish time; the no-overwrite window just widens to it.
+# network mounts, certain container volumes, macOS exFAT): fall back to a
+# re-checked os.replace. The re-check still refuses to replace a tbox.toml
+# that exists at publish time; the no-overwrite window just widens to it.
+# ENOTSUP is listed separately from EOPNOTSUPP: on macOS os.link on a
+# filesystem without hard-link support fails with ENOTSUP (45), which is
+# a different number from EOPNOTSUPP (102) there (on Linux they alias).
 # Anything else (EACCES, EIO, ...) is a real error and is raised.
 _NO_HARDLINK_ERRNOS = frozenset(
-    {errno.EPERM, errno.EOPNOTSUPP, errno.ENOSYS, errno.EXDEV, errno.EMLINK}
+    {
+        errno.EPERM,
+        errno.ENOTSUP,
+        errno.EOPNOTSUPP,
+        errno.ENOSYS,
+        errno.EXDEV,
+        errno.EMLINK,
+    }
 )
 
 

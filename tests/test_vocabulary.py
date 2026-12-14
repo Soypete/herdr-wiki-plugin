@@ -383,13 +383,35 @@ def test_seed_never_overwrites_an_existing_tbox(tmp_path, monkeypatch):
     assert (cfg / "tbox.toml").read_text() == custom
 
 
-def test_seed_survives_a_filesystem_without_hard_links(tmp_path, monkeypatch):
-    """No hard links (some network mounts): fall back to a re-checked
-    os.replace, still without clobbering a tbox.toml that exists."""
+# Every errno the no-hardlink fallback must treat as "links unsupported".
+# ENOTSUP is spelled out because on macOS os.link on a filesystem without
+# hard-link support fails with ENOTSUP (45), a different value from
+# EOPNOTSUPP (102); on Linux they are aliases of the same number.
+_NO_HARDLINK_TEST_ERRNOS = [
+    errno.EPERM,
+    errno.ENOTSUP,
+    errno.EOPNOTSUPP,
+    errno.ENOSYS,
+    errno.EXDEV,
+    errno.EMLINK,
+]
+
+
+@pytest.mark.parametrize(
+    "errno_code",
+    _NO_HARDLINK_TEST_ERRNOS,
+    ids=lambda e: errno.errorcode.get(e, str(e)),
+)
+def test_seed_survives_a_filesystem_without_hard_links(tmp_path, monkeypatch, errno_code):
+    """No hard links (some network mounts, macOS exFAT): fall back to a
+    re-checked os.replace, still without clobbering a tbox.toml that
+    exists. Parametrized over every errno the fallback must treat as
+    "links unsupported".
+    """
     cfg = _isolate_config(tmp_path, monkeypatch)
 
     def no_hard_links(src, dst, *args, **kwargs):
-        raise OSError(errno.EPERM, "hard links not supported here")
+        raise OSError(errno_code, "hard links not supported here")
 
     real_replace = os.replace
     replaced = []
@@ -406,6 +428,15 @@ def test_seed_survives_a_filesystem_without_hard_links(tmp_path, monkeypatch):
     assert (d / "tbox.toml").read_bytes() == STARTER.read_bytes()
     assert replaced == [d / "tbox.toml"]
     assert sorted(p.name for p in d.iterdir()) == ["tbox.toml"]
+
+
+def test_no_hardlink_fallback_set_covers_every_tested_errno():
+    """The module's fallback set and this test's explicit errno list must
+    stay in sync: a code missing from the set raises instead of falling
+    back (the macOS ENOTSUP regression this guards against)."""
+    from haikei_wiki.vocabulary import _NO_HARDLINK_ERRNOS
+
+    assert _NO_HARDLINK_ERRNOS == frozenset(_NO_HARDLINK_TEST_ERRNOS)
 
 
 def test_seed_does_not_replace_an_existing_tbox_without_hard_links(
