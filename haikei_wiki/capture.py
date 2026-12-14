@@ -34,6 +34,13 @@ class WikiSelectionError(ValueError):
     """An explicit wiki name does not resolve to a configured wiki."""
 
 
+class WikiRootError(RuntimeError):
+    """wiki.toml exists but cannot be loaded, and neither --wiki nor
+    WIKI_PATH chose the wiki. A command that needs a wiki must stop here:
+    the old silent ~/code/wiki fallback saved captures into the wrong wiki
+    and exited 0."""
+
+
 @dataclass
 class Capture:
     title: str
@@ -84,7 +91,10 @@ def wiki_root(name: str | None = None) -> Path:
     First match wins: an explicit ``--wiki <name>`` (via ``name`` or
     select_wiki), ``WIKI_PATH``, ``[wikis] default`` in wiki.toml, then
     ``~/code/wiki``. An unknown ``name`` raises WikiSelectionError listing
-    the configured names: it never falls back to another wiki.
+    the configured names: it never falls back to another wiki. A wiki.toml
+    that cannot be loaded raises WikiRootError (path + reason + a WIKI_PATH
+    hint) unless WIKI_PATH or an explicit name chose the wiki: never a
+    silent fallback to ``~/code/wiki``.
     """
     chosen = name if name is not None else _selected_wiki
     if chosen is not None:
@@ -96,14 +106,55 @@ def wiki_root(name: str | None = None) -> Path:
 
     try:
         cfg = config_mod.load_config()
-    except config_mod.ConfigError:
-        # Root selection never read wiki.toml before named wikis existed:
-        # a broken config must not break every command. Commands that care
-        # (organize, plan) report it themselves; --wiki still errors loudly.
-        return Path.home() / "code" / "wiki"
+    except config_mod.ConfigError as e:
+        # ConfigError text already carries the path for syntax errors; prefix
+        # the path only when the reason does not name it, so the message
+        # prints the config path exactly once.
+        reason = str(e)
+        path = str(config_mod.config_path())
+        if path not in reason:
+            reason = f"{path}: {reason}"
+        raise WikiRootError(
+            f"{reason}; set WIKI_PATH to use a wiki in the meantime"
+        ) from e
     if cfg.wikis.default:
         return _named_wiki(cfg.wikis.default, cfg)
     return Path.home() / "code" / "wiki"
+
+
+def _stop_with_wiki_error(e: Exception, interactive: bool | None) -> None:
+    """Print the one-line error and exit 2 for the bin/ entry points.
+
+    A pop-up pane closes as soon as the process exits, so in interactive
+    mode keep the message visible until the user presses Enter; no waiting
+    when the run is non-interactive or when stdin is not a terminal.
+    """
+    print(f"wiki: {e}", file=sys.stderr)
+    try:
+        tty = sys.stdin is not None and sys.stdin.isatty()
+    except (ValueError, OSError):
+        tty = False
+    if interactive is not False and tty:
+        print("press Enter to close this pane", file=sys.stderr)
+        try:
+            input()
+        except (EOFError, KeyboardInterrupt):
+            pass
+    raise SystemExit(2)
+
+
+def wiki_root_or_exit(*, interactive: bool | None = None) -> Path:
+    """``wiki_root()`` for the bin/ entry points (actions and pop-up panes).
+
+    On WikiRootError or WikiSelectionError: the same one-line stderr error
+    the CLI prints (config path + reason + WIKI_PATH hint), exit 2, no
+    traceback, nothing written. ``interactive`` forces the pause behaviour;
+    the default leaves it to stdin being a terminal.
+    """
+    try:
+        return wiki_root()
+    except (WikiRootError, WikiSelectionError) as e:
+        _stop_with_wiki_error(e, interactive)
 
 
 def _named_wiki(name: str, cfg=None) -> Path:

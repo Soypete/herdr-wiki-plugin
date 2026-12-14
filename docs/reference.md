@@ -238,6 +238,20 @@ never falls back to another wiki. Each wiki keeps its own inbox, index,
 claims and organizer lock, so organizing one does not block another. With no
 `[wikis]` table everything behaves as before.
 
+A broken `wiki.toml` never sends a command to a fallback wiki: if the file
+cannot be loaded and neither `--wiki` nor `WIKI_PATH` chose the wiki, every
+command that needs a wiki stops before it reads or writes anything. It
+prints one line on stderr with the config path and the reason, hints that
+`WIKI_PATH` works in the meantime, and exits 2. `WIKI_PATH` keeps working
+with a broken `wiki.toml`, and the scheduled organizer logs the error to its
+run log instead of organizing a fallback wiki. The plugin entry points in
+`bin/` (the organize and search actions and the capture and search pop-ups)
+report the same one-line error and exit 2; a pop-up pane keeps the message
+visible until you press Enter, and the capture pop-up checks before its
+first prompt so a typed note is never lost. `bin/wiki_search.py` (it only
+opens the popup) and `bin/wiki_context_dump.py` never need a wiki and are
+unaffected.
+
 ### Automatic organization
 
 In `$HERDR_PLUGIN_CONFIG_DIR/wiki.toml`, set:

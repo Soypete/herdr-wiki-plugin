@@ -39,6 +39,7 @@ from .capture import (
     Capture,
     CaptureError,
     CaptureInbox,
+    WikiRootError,
     WikiSelectionError,
     select_wiki,
     wiki_root,
@@ -1561,6 +1562,20 @@ def main(argv=None) -> int:
     p_withdraw.add_argument("--reason", required=True)
 
     args = parser.parse_args(argv)
+
+    # A command that needs a wiki must stop before it reads or writes
+    # anything when wiki.toml is broken and neither --wiki nor WIKI_PATH
+    # chose one: the old silent ~/code/wiki fallback saved captures into
+    # the wrong wiki and exited 0. --help, vocab and migrate need no wiki.
+    if args.cmd not in ("vocab", "migrate"):
+        try:
+            wiki_root()
+        except WikiRootError as e:
+            if args.cmd == "organize" and getattr(args, "daemon", False):
+                daemon_mod.log_line(f"error: {e}")
+            print(f"wiki: {e}", file=sys.stderr)
+            return 2
+
     if args.cmd == "search":
         return _search(
             args.query,

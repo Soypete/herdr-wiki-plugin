@@ -12,14 +12,14 @@ import json
 import os
 from pathlib import Path
 
-from haikei_wiki.capture import wiki_root
+from haikei_wiki.capture import wiki_root_or_exit
 from haikei_wiki.context import parse_provenance
 from haikei_wiki.adapter import LLMWikiAdapter
 from haikei_wiki.organizer import state_dir
 
 
-def do_search(query: str) -> list[dict]:
-    adapter = LLMWikiAdapter(wiki_root())
+def do_search(query: str, root) -> list[dict]:
+    adapter = LLMWikiAdapter(root)
     results = adapter.search_memory(query, top_k=10)
     return [
         {
@@ -44,8 +44,11 @@ def print_results(query: str, results: list[dict]) -> None:
 
 def main() -> int:
     query = os.environ.get("WIKI_SEARCH_QUERY", "").strip()
+    # Check before anything else: non-interactive runs (a query via env) must
+    # not wait for Enter, interactive runs keep the error visible.
+    root = wiki_root_or_exit(interactive=not bool(query))
     if query:
-        results = do_search(query)
+        results = do_search(query, root)
         print_results(query, results)
         prov = parse_provenance().as_dict()
         out = state_dir() / "last_search.json"
@@ -66,7 +69,7 @@ def main() -> int:
             continue
         if q in {"q", "quit", "exit"}:
             break
-        results = do_search(q)
+        results = do_search(q, root)
         print_results(q, results)
     return 0
 
