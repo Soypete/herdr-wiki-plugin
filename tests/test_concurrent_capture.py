@@ -19,6 +19,79 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 CAPTURE_SCRIPT = REPO_ROOT / "bin" / "wiki_capture.py"
 
 
+def test_concurrent_captures_on_a_fresh_config_dir_all_land(tmp_path: Path):
+    """First run: seeding the config dir races the captures themselves.
+
+    Every process must land its record - none may fail reading an empty or
+    half-written tbox.toml while the starter is being seeded (the CI flake
+    on #63: ValueError 'must define non-empty...' / TOMLDecodeError).
+    Each round seeds a fresh config dir, as a real first run would.
+    """
+    wiki = tmp_path / "wiki"
+    wiki.mkdir()
+    (wiki / "log.md").write_text("# Wiki Log\n\n## Chronological Record\n")
+    ctx = json.dumps(
+        {
+            "workspace_id": "wFirst",
+            "workspace_label": "first-run",
+            "workspace_cwd": "/tmp/first",
+            "tab_id": "wFirst:t1",
+            "tab_label": "1",
+            "focused_pane_id": "wFirst:p1",
+            "focused_pane_cwd": "/tmp/first",
+            "focused_pane_agent": "pi",
+            "focused_pane_status": "working",
+            "invocation_source": "keybinding",
+        }
+    )
+
+    rounds = 3
+    per_round = 3
+    for round_no in range(rounds):
+        config_dir = tmp_path / f"cfg-{round_no}"  # fresh: seeding runs
+        config_dir.mkdir()
+        env = {
+            **os.environ,
+            "WIKI_PATH": str(wiki),
+            "HERDR_PLUGIN_CONFIG_DIR": str(config_dir),
+            "HERDR_PLUGIN_STATE_DIR": str(tmp_path / f"state-{round_no}"),
+            "HERDR_BIN_PATH": "/nonexistent/herdr-for-test",
+            "HERDR_PLUGIN_CONTEXT_JSON": ctx,
+        }
+        procs = [
+            subprocess.Popen(
+                [
+                    sys.executable,
+                    str(CAPTURE_SCRIPT),
+                    "--title",
+                    f"first-run claim r{round_no} p{k}",
+                    "--type",
+                    "claim",
+                    "--content",
+                    f"round {round_no} pane {k}",
+                ],
+                env=env,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+            for k in range(per_round)
+        ]
+        outs = [p.communicate(timeout=60) for p in procs]
+        for k, (p, (out, err)) in enumerate(zip(procs, outs)):
+            assert p.returncode == 0, (
+                f"round {round_no} pane {k} capture failed: {out} {err}"
+            )
+
+    inbox = wiki / "inbox"
+    files = sorted(inbox.glob("*.json"))
+    assert len(files) == rounds * per_round, (
+        f"expected {rounds * per_round} inbox records, got {len(files)}"
+    )
+    for f in files:
+        json.loads(f.read_text())  # must parse: no corruption
+
+
 def test_two_concurrent_captures_from_two_panes_both_land(tmp_path: Path):
     wiki = tmp_path / "wiki"
     wiki.mkdir()

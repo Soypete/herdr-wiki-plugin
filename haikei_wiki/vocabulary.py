@@ -11,6 +11,7 @@ predicate is not in the loaded vocabulary is rejected. Nothing is normalized
 or coerced to a default.
 """
 
+import errno
 import json
 import os
 import re
@@ -19,6 +20,7 @@ import sys
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
+from uuid import uuid4
 
 STARTER_TBOX = Path(__file__).resolve().parent / "starter_tbox.toml"
 
@@ -280,13 +282,66 @@ def seed_config_dir() -> Path:
     existing tbox.toml - schema changes are a human decision. Skipped while
     a legacy haikei.wiki vocabulary exists: seeding a fresh starter here
     would shadow the user's customized legacy file.
+
+    The seed is published atomically (see _publish_starter): a concurrent
+    capture on a fresh setup sees either no tbox.toml or a complete one,
+    never the empty or half-written file a plain copy would expose.
     """
     d = config_dir()
     d.mkdir(parents=True, exist_ok=True)
     tbox = d / "tbox.toml"
     if not tbox.exists() and not (legacy_config_dir() / "tbox.toml").exists():
-        shutil.copyfile(STARTER_TBOX, tbox)
+        _publish_starter(tbox)
     return d
+
+
+# Errnos meaning "this filesystem cannot hard-link these files" (some
+# network mounts, certain container volumes): fall back to a re-checked
+# os.replace. The re-check still refuses to replace a tbox.toml that
+# exists at publish time; the no-overwrite window just widens to it.
+# Anything else (EACCES, EIO, ...) is a real error and is raised.
+_NO_HARDLINK_ERRNOS = frozenset(
+    {errno.EPERM, errno.EOPNOTSUPP, errno.ENOSYS, errno.EXDEV, errno.EMLINK}
+)
+
+
+def _publish_starter(tbox: Path) -> None:
+    """Put the starter vocabulary at tbox atomically, never overwriting.
+
+    shutil.copyfile opens the destination first, so tbox.toml exists empty
+    before the starter content lands; a concurrent first-run capture can
+    then read it empty ('must define non-empty [entity_types] and
+    [link_predicates] tables') or half-written (TOMLDecodeError). Instead:
+    write the starter to a uniquely named temporary file in the same
+    directory, then os.link it into place. link() is atomic and fails with
+    FileExistsError instead of overwriting a tbox.toml the user or another
+    process just created - theirs wins, ours is discarded. The temporary
+    file is always removed, also on errors.
+    """
+    tmp = tbox.parent / f".{tbox.name}.{os.getpid()}.{uuid4().hex}.tmp"
+    try:
+        # open() creates the temp with 0666 & ~umask, the mode a plain
+        # copy would produce (tempfile's 0600 would not).
+        with open(STARTER_TBOX, "rb") as src, open(tmp, "wb") as dst:
+            shutil.copyfileobj(src, dst)
+            dst.flush()
+            os.fsync(dst.fileno())
+        try:
+            os.link(tmp, tbox)
+        except FileExistsError:
+            # Another process (or the user) created tbox.toml first: keep
+            # theirs, drop ours.
+            return
+        except OSError as e:
+            if e.errno not in _NO_HARDLINK_ERRNOS:
+                raise
+            if not tbox.exists():
+                os.replace(tmp, tbox)
+    finally:
+        try:
+            tmp.unlink()
+        except FileNotFoundError:
+            pass
 
 
 def load_vocabulary(path: Path | None = None) -> Vocabulary:
