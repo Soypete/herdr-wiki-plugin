@@ -6,6 +6,9 @@ configured names and never falls back to another wiki.
 """
 
 import json
+import os
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -463,3 +466,259 @@ def test_detached_child_gets_explicit_wiki_path_never_fallback(tmp_path, monkeyp
     organizer._spawn_detached_organize()
     assert captured["env"]["WIKI_PATH"] == str(work.resolve())
     assert "organize" in captured["cmd"] and "--daemon" in captured["cmd"]
+
+
+# --- the error prints the config path exactly once ---------------------------
+
+
+def test_broken_config_message_prints_the_path_once(tmp_path, monkeypatch, capsys):
+    """Syntax errors already carry the path inside the ConfigError text; the
+    wrapper must not prefix it a second time."""
+    cfg, _home_dir = _broken_env(tmp_path, monkeypatch, BROKEN_TOML)
+    assert cli.main(_capture_argv()) == 2
+    line = _one_error_line(capsys.readouterr().err)
+    assert line.count(str(cfg / "wiki.toml")) == 1
+
+
+def test_broken_config_semantic_reason_names_the_path_once(tmp_path, monkeypatch, capsys):
+    cfg, _home_dir = _broken_env(tmp_path, monkeypatch, SEMANTIC_BROKEN_TOML)
+    assert cli.main(["inbox"]) == 2
+    line = _one_error_line(capsys.readouterr().err)
+    assert line.count(str(cfg / "wiki.toml")) == 1
+
+
+# --- bin/ entry points: same one-line error, exit 2, nothing written ----------
+
+
+def _run_bin(tmp_path, monkeypatch, script, *args, stdin="", extra_env=None):
+    """Run a bin/ entry point as a subprocess against a broken wiki.toml.
+
+    Inherited HERDR_* and WIKI_* env is stripped so the subprocess sees only
+    what the test sets; it never touches the live wiki. stdin is a pipe
+    (never a tty), so an interactive pause would hang the test.
+    """
+    cfg, home = _broken_env(tmp_path, monkeypatch, BROKEN_TOML)
+    state = tmp_path / "state"
+    monkeypatch.setenv("HERDR_PLUGIN_STATE_DIR", str(state))
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if not k.startswith(("HERDR_", "WIKI_"))
+    }
+    env["HOME"] = str(home)
+    env["HERDR_PLUGIN_CONFIG_DIR"] = str(cfg)
+    env["HERDR_PLUGIN_STATE_DIR"] = str(state)
+    env.update(extra_env or {})
+    proc = subprocess.run(
+        [sys.executable, str(ROOT / "bin" / script), *args],
+        capture_output=True,
+        text=True,
+        env=env,
+        input=stdin,
+        timeout=60,
+    )
+    return proc, cfg, home, state
+
+
+def test_bin_organize_reports_broken_config(tmp_path, monkeypatch):
+    proc, cfg, home, state = _run_bin(tmp_path, monkeypatch, "wiki_organize.py")
+    assert proc.returncode == 2
+    line = _one_error_line(proc.stderr)
+    assert str(cfg / "wiki.toml") in line
+    assert "WIKI_PATH" in line
+    assert proc.stdout == ""
+    assert not (home / "code" / "wiki").exists()
+
+
+def test_bin_search_ui_reports_broken_config_noninteractive(tmp_path, monkeypatch):
+    proc, cfg, home, state = _run_bin(
+        tmp_path,
+        monkeypatch,
+        "wiki_search_ui.py",
+        extra_env={"WIKI_SEARCH_QUERY": "anything"},
+    )
+    assert proc.returncode == 2
+    line = _one_error_line(proc.stderr)
+    assert str(cfg / "wiki.toml") in line
+    assert proc.stdout == ""
+    assert not (state / "last_search.json").exists()
+    assert not (home / "code" / "wiki").exists()
+
+
+def test_bin_search_ui_interactive_reports_broken_config_before_loop(tmp_path, monkeypatch):
+    proc, cfg, home, state = _run_bin(tmp_path, monkeypatch, "wiki_search_ui.py")
+    assert proc.returncode == 2
+    line = _one_error_line(proc.stderr)
+    assert str(cfg / "wiki.toml") in line
+    assert proc.stdout == ""
+    assert not (home / "code" / "wiki").exists()
+
+
+def test_bin_capture_ui_reports_broken_config_before_first_prompt(tmp_path, monkeypatch):
+    """The popup used to ask for type, title and content first, so the typed
+    note was lost when wiki_root() finally failed. The check comes first."""
+    proc, cfg, home, state = _run_bin(tmp_path, monkeypatch, "wiki_capture_ui.py")
+    assert proc.returncode == 2
+    line = _one_error_line(proc.stderr)
+    assert str(cfg / "wiki.toml") in line
+    assert proc.stdout == ""
+    assert "title>" not in proc.stdout
+    assert not (home / "code" / "wiki").exists()
+
+
+def test_bin_capture_ui_noninteractive_reports_broken_config(tmp_path, monkeypatch):
+    proc, cfg, home, state = _run_bin(
+        tmp_path,
+        monkeypatch,
+        "wiki_capture_ui.py",
+        extra_env={
+            "WIKI_CAPTURE_TITLE": "t",
+            "WIKI_CAPTURE_TYPE": "claim",
+            "WIKI_CAPTURE_CONTENT": "c",
+        },
+    )
+    assert proc.returncode == 2
+    line = _one_error_line(proc.stderr)
+    assert str(cfg / "wiki.toml") in line
+    assert proc.stdout == ""
+    assert not (home / "code" / "wiki").exists()
+
+
+def test_bin_capture_reports_broken_config(tmp_path, monkeypatch):
+    proc, cfg, home, state = _run_bin(
+        tmp_path,
+        monkeypatch,
+        "wiki_capture.py",
+        "--title",
+        "t",
+        "--type",
+        "claim",
+        "--content",
+        "c",
+    )
+    assert proc.returncode == 2
+    line = _one_error_line(proc.stderr)
+    assert str(cfg / "wiki.toml") in line
+    assert proc.stdout == ""
+    assert not (home / "code" / "wiki").exists()
+
+
+def test_bin_search_never_needs_the_wiki(tmp_path, monkeypatch):
+    """bin/wiki_search.py only opens the popup pane: it must exit 0 with a
+    broken config (the popup itself reports the error). A fake herdr binary
+    keeps the test away from the live session."""
+    fake = tmp_path / "fake-herdr"
+    fake.write_text("#!/bin/sh\nprintf '{}\\n'\n")
+    fake.chmod(0o755)
+    proc, cfg, home, state = _run_bin(
+        tmp_path, monkeypatch, "wiki_search.py", extra_env={"HERDR_BIN_PATH": str(fake)}
+    )
+    assert proc.returncode == 0
+    assert not (home / "code" / "wiki").exists()
+
+
+def test_bin_context_dump_never_needs_the_wiki(tmp_path, monkeypatch):
+    proc, cfg, home, state = _run_bin(tmp_path, monkeypatch, "wiki_context_dump.py")
+    assert proc.returncode == 0
+    assert f"HERDR_PLUGIN_CONFIG_DIR={cfg}" in proc.stdout
+    assert not (home / "code" / "wiki").exists()
+
+
+# --- wiki_root_or_exit: the shared bin/ helper --------------------------------
+
+
+class _NotTTY:
+    def isatty(self):
+        return False
+
+
+class _TTY:
+    def isatty(self):
+        return True
+
+
+def _patch_failing_wiki_root(monkeypatch, capture_mod, message="bad wiki.toml: boom"):
+    def _raise(*args, **kwargs):
+        raise capture_mod.WikiRootError(message)
+
+    monkeypatch.setattr(capture_mod, "wiki_root", _raise)
+
+
+def _patch_wait_recorder(monkeypatch):
+    waited = []
+
+    def _fake_input(*args, **kwargs):
+        waited.append(True)
+        return ""
+
+    monkeypatch.setattr("builtins.input", _fake_input)
+    return waited
+
+
+def test_wiki_root_or_exit_exits_2_one_line_no_wait_when_not_tty(
+    tmp_path, monkeypatch, capsys
+):
+    from haikei_wiki import capture as capture_mod
+
+    _patch_failing_wiki_root(monkeypatch, capture_mod)
+    monkeypatch.setattr(sys, "stdin", _NotTTY())
+    waited = _patch_wait_recorder(monkeypatch)
+    with pytest.raises(SystemExit) as exc:
+        capture_mod.wiki_root_or_exit()
+    assert exc.value.code == 2
+    out, err = capsys.readouterr()
+    assert out == ""
+    line = _one_error_line(err)
+    assert line == "wiki: bad wiki.toml: boom"
+    assert waited == []
+
+
+def test_wiki_root_or_exit_waits_for_enter_when_interactive(tmp_path, monkeypatch, capsys):
+    """Pop-up panes close as soon as the process exits: with a tty stdin the
+    error stays visible until the user presses Enter."""
+    from haikei_wiki import capture as capture_mod
+
+    _patch_failing_wiki_root(monkeypatch, capture_mod)
+    monkeypatch.setattr(sys, "stdin", _TTY())
+    waited = _patch_wait_recorder(monkeypatch)
+    with pytest.raises(SystemExit) as exc:
+        capture_mod.wiki_root_or_exit()
+    assert exc.value.code == 2
+    out, err = capsys.readouterr()
+    assert out == ""
+    lines = err.splitlines()
+    assert lines[0] == "wiki: bad wiki.toml: boom"
+    assert "Enter" in err
+    assert waited == [True]
+
+
+def test_wiki_root_or_exit_no_wait_when_noninteractive_flag(tmp_path, monkeypatch, capsys):
+    """Env-driven (non-interactive) runs never wait, even with a tty stdin."""
+    from haikei_wiki import capture as capture_mod
+
+    _patch_failing_wiki_root(monkeypatch, capture_mod)
+    monkeypatch.setattr(sys, "stdin", _TTY())
+    waited = _patch_wait_recorder(monkeypatch)
+    with pytest.raises(SystemExit) as exc:
+        capture_mod.wiki_root_or_exit(interactive=False)
+    assert exc.value.code == 2
+    line = _one_error_line(capsys.readouterr().err)
+    assert line == "wiki: bad wiki.toml: boom"
+    assert waited == []
+
+
+def test_wiki_root_or_exit_handles_selection_error_too(tmp_path, monkeypatch, capsys):
+    from haikei_wiki import capture as capture_mod
+
+    def _raise(*args, **kwargs):
+        raise capture_mod.WikiSelectionError("unknown wiki 'ghost'")
+
+    monkeypatch.setattr(capture_mod, "wiki_root", _raise)
+    monkeypatch.setattr(sys, "stdin", _NotTTY())
+    waited = _patch_wait_recorder(monkeypatch)
+    with pytest.raises(SystemExit) as exc:
+        capture_mod.wiki_root_or_exit()
+    assert exc.value.code == 2
+    line = _one_error_line(capsys.readouterr().err)
+    assert line == "wiki: unknown wiki 'ghost'"
+    assert waited == []

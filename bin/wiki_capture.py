@@ -14,7 +14,7 @@ import _bootstrap  # noqa: F401
 import argparse
 
 from haikei_wiki import organizer
-from haikei_wiki.capture import Capture, CaptureInbox, wiki_root
+from haikei_wiki.capture import Capture, CaptureInbox, wiki_root_or_exit
 from haikei_wiki.context import parse_provenance, resolve_worktree
 from haikei_wiki.herdr import HerdrError, run
 from haikei_wiki.vocabulary import VocabularyViolation, load_vocabulary
@@ -36,12 +36,13 @@ def main() -> int:
     args = parser.parse_args()
 
     if args.title and args.entity_type and args.content:
+        root = wiki_root_or_exit(interactive=False)
         prov = resolve_worktree(parse_provenance())
         links = []
         for spec in args.link:
             predicate, _, target = spec.partition(":")
             links.append({"predicate": predicate, "target": target})
-        inbox = CaptureInbox(wiki_root())
+        inbox = CaptureInbox(root)
         capture = Capture(
             title=args.title,
             entity_type=args.entity_type,

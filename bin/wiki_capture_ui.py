@@ -11,7 +11,7 @@ import _bootstrap  # noqa: F401
 
 import os
 
-from haikei_wiki.capture import Capture, CaptureInbox, wiki_root
+from haikei_wiki.capture import Capture, CaptureInbox, wiki_root_or_exit
 from haikei_wiki.context import parse_provenance, resolve_worktree
 from haikei_wiki.vocabulary import VocabularyViolation, load_vocabulary
 
@@ -39,13 +39,17 @@ def _noninteractive() -> dict | None:
 
 
 def main() -> int:
+    # Check before anything else: with a broken wiki.toml the popup used to
+    # ask for type, title and content first and only then fail, so the typed
+    # note was lost. Non-interactive runs never wait for Enter.
+    spec = _noninteractive()
+    root = wiki_root_or_exit(interactive=spec is None)
     prov = resolve_worktree(parse_provenance())
     vocab = load_vocabulary()
 
-    spec = _noninteractive()
     if spec is not None:
         try:
-            inbox = CaptureInbox(wiki_root())
+            inbox = CaptureInbox(root)
             path = inbox.write(
                 Capture(
                     title=spec["title"],
@@ -117,7 +121,7 @@ def main() -> int:
                 predicate, _, target = spec.partition(":")
                 links.append({"predicate": predicate.strip(), "target": target.strip()})
 
-        inbox = CaptureInbox(wiki_root())
+        inbox = CaptureInbox(root)
         capture = Capture(
             title=title,
             entity_type=entity_type,

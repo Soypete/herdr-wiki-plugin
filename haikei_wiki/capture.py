@@ -107,13 +107,54 @@ def wiki_root(name: str | None = None) -> Path:
     try:
         cfg = config_mod.load_config()
     except config_mod.ConfigError as e:
+        # ConfigError text already carries the path for syntax errors; prefix
+        # the path only when the reason does not name it, so the message
+        # prints the config path exactly once.
+        reason = str(e)
+        path = str(config_mod.config_path())
+        if path not in reason:
+            reason = f"{path}: {reason}"
         raise WikiRootError(
-            f"{config_mod.config_path()}: {e}; set WIKI_PATH to use a wiki "
-            "in the meantime"
+            f"{reason}; set WIKI_PATH to use a wiki in the meantime"
         ) from e
     if cfg.wikis.default:
         return _named_wiki(cfg.wikis.default, cfg)
     return Path.home() / "code" / "wiki"
+
+
+def _stop_with_wiki_error(e: Exception, interactive: bool | None) -> None:
+    """Print the one-line error and exit 2 for the bin/ entry points.
+
+    A pop-up pane closes as soon as the process exits, so in interactive
+    mode keep the message visible until the user presses Enter; no waiting
+    when the run is non-interactive or when stdin is not a terminal.
+    """
+    print(f"wiki: {e}", file=sys.stderr)
+    try:
+        tty = sys.stdin is not None and sys.stdin.isatty()
+    except (ValueError, OSError):
+        tty = False
+    if interactive is not False and tty:
+        print("press Enter to close this pane", file=sys.stderr)
+        try:
+            input()
+        except (EOFError, KeyboardInterrupt):
+            pass
+    raise SystemExit(2)
+
+
+def wiki_root_or_exit(*, interactive: bool | None = None) -> Path:
+    """``wiki_root()`` for the bin/ entry points (actions and pop-up panes).
+
+    On WikiRootError or WikiSelectionError: the same one-line stderr error
+    the CLI prints (config path + reason + WIKI_PATH hint), exit 2, no
+    traceback, nothing written. ``interactive`` forces the pause behaviour;
+    the default leaves it to stdin being a terminal.
+    """
+    try:
+        return wiki_root()
+    except (WikiRootError, WikiSelectionError) as e:
+        _stop_with_wiki_error(e, interactive)
 
 
 def _named_wiki(name: str, cfg=None) -> Path:

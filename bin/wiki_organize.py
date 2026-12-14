@@ -3,12 +3,13 @@
 
 import _bootstrap  # noqa: F401
 
+from haikei_wiki.capture import wiki_root_or_exit
 from haikei_wiki.organizer import OrganizerError, organize
 
 
 def main() -> int:
     try:
-        result = organize()
+        result = organize(wiki_path=wiki_root_or_exit())
     except OrganizerError as e:
         print(f"organize skipped: {e}")
         return 1
