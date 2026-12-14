@@ -1,5 +1,7 @@
 # herdr-wiki-plugin
 
+[![tests](https://github.com/Soypete/herdr-wiki-plugin/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/Soypete/herdr-wiki-plugin/actions/workflows/tests.yml)
+
 A [herdr](https://herdr.dev) plugin for a shared, provenance-tagged wiki for coding agents. Capture notes into an inbox, search from any pane or harness, and organize them into linked Markdown pages.
 
 Read the [documentation site](https://soypete.github.io/herdr-wiki-plugin/) for concepts, tutorials and guides, and the [reference](docs/reference.md) for commands and configuration.
