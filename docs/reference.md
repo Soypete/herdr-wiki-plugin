@@ -238,6 +238,14 @@ never falls back to another wiki. Each wiki keeps its own inbox, index,
 claims and organizer lock, so organizing one does not block another. With no
 `[wikis]` table everything behaves as before.
 
+A broken `wiki.toml` never sends a command to a fallback wiki: if the file
+cannot be loaded and neither `--wiki` nor `WIKI_PATH` chose the wiki, every
+command that needs a wiki stops before it reads or writes anything. It
+prints one line on stderr with the config path and the reason, hints that
+`WIKI_PATH` works in the meantime, and exits 2. `WIKI_PATH` keeps working
+with a broken `wiki.toml`, and the scheduled organizer logs the error to its
+run log instead of organizing a fallback wiki.
+
 ### Automatic organization
 
 In `$HERDR_PLUGIN_CONFIG_DIR/wiki.toml`, set:

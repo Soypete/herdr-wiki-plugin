@@ -34,6 +34,13 @@ class WikiSelectionError(ValueError):
     """An explicit wiki name does not resolve to a configured wiki."""
 
 
+class WikiRootError(RuntimeError):
+    """wiki.toml exists but cannot be loaded, and neither --wiki nor
+    WIKI_PATH chose the wiki. A command that needs a wiki must stop here:
+    the old silent ~/code/wiki fallback saved captures into the wrong wiki
+    and exited 0."""
+
+
 @dataclass
 class Capture:
     title: str
@@ -84,7 +91,10 @@ def wiki_root(name: str | None = None) -> Path:
     First match wins: an explicit ``--wiki <name>`` (via ``name`` or
     select_wiki), ``WIKI_PATH``, ``[wikis] default`` in wiki.toml, then
     ``~/code/wiki``. An unknown ``name`` raises WikiSelectionError listing
-    the configured names: it never falls back to another wiki.
+    the configured names: it never falls back to another wiki. A wiki.toml
+    that cannot be loaded raises WikiRootError (path + reason + a WIKI_PATH
+    hint) unless WIKI_PATH or an explicit name chose the wiki: never a
+    silent fallback to ``~/code/wiki``.
     """
     chosen = name if name is not None else _selected_wiki
     if chosen is not None:
@@ -96,11 +106,11 @@ def wiki_root(name: str | None = None) -> Path:
 
     try:
         cfg = config_mod.load_config()
-    except config_mod.ConfigError:
-        # Root selection never read wiki.toml before named wikis existed:
-        # a broken config must not break every command. Commands that care
-        # (organize, plan) report it themselves; --wiki still errors loudly.
-        return Path.home() / "code" / "wiki"
+    except config_mod.ConfigError as e:
+        raise WikiRootError(
+            f"{config_mod.config_path()}: {e}; set WIKI_PATH to use a wiki "
+            "in the meantime"
+        ) from e
     if cfg.wikis.default:
         return _named_wiki(cfg.wikis.default, cfg)
     return Path.home() / "code" / "wiki"

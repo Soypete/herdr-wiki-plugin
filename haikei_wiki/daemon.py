@@ -19,6 +19,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
+from .capture import WikiRootError
 from .organizer import OrganizerError, organize, state_dir
 from .vocabulary import load_vocabulary
 
@@ -62,6 +63,12 @@ def run_once(
             return 0
         log_line(f"error: {message}", log_path)
         print(f"organize failed: {message}", file=sys.stderr)
+        return 1
+    except WikiRootError as e:
+        # wiki.toml is broken and nothing chose the wiki: log it and stop.
+        # Never organize a fallback wiki.
+        log_line(f"error: {e}", log_path)
+        print(f"organize failed: {e}", file=sys.stderr)
         return 1
     except Exception as e:  # noqa: BLE001 - the runner must report, not die silently
         log_line(f"error: unexpected {type(e).__name__}: {e}", log_path)
