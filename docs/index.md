@@ -35,13 +35,17 @@ herdr plugin install Soypete/herdr-wiki-plugin
 
 # agents use the `wiki` CLI: put the launcher from a checkout on PATH
 git clone https://github.com/Soypete/herdr-wiki-plugin
+mkdir -p ~/.local/bin
 ln -s "$PWD/herdr-wiki-plugin/bin/wiki" ~/.local/bin/wiki
+command -v wiki || echo 'add ~/.local/bin to your PATH'
 ```
 
 The plugin needs herdr 0.7.5 or later, Python 3.11 or later and a wiki
 directory (`~/code/wiki` by default; set `WIKI_PATH` to change it). There are
-no runtime Python dependencies. The
-[reference](reference.md) has the full install and keybinding details.
+no runtime Python dependencies. [Install, upgrade and uninstall](install.md)
+has the compatibility matrix, PATH setup, a first-run walkthrough and
+removal; [troubleshooting](troubleshooting.md) lists the common errors. The
+[reference](reference.md) has the keybinding details.
 
 ## Quick start
 
@@ -78,6 +82,9 @@ NAME, or pass --no-bind`.
 
 - [Running an orchestrator with Kei and a bot PAT](tutorials/kei-pat-orchestrator.md)
 - [Setting up a worker identity](setting-up-a-worker-identity.md)
+- [Install, upgrade and uninstall](install.md): requirements, the
+  compatibility matrix, PATH setup and removal
+- [Troubleshooting](troubleshooting.md): real error messages and what to do
 - [Merge on approve](merge-on-approve.md)
 - [Wiki hygiene](wiki-hygiene.md)
 - [Worker capacity config](worker-capacity.md)
