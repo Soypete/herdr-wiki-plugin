@@ -220,7 +220,7 @@ Actions: `start` creates a plan; `status` lists plans needing attention; `show` 
 Track work items through their lifecycle when work needs follow-up.
 
 ```text
-wiki backlog [-h] [--title TITLE] [--content CONTENT] [--for REF] [--status STATUS] [--json] {add,list,set} [ref] [state]
+wiki backlog [-h] [--title TITLE] [--content CONTENT] [--for REF] [--status STATUS] [--json] [--plan PLAN] [--no-plan] {add,list,set} [ref] [state]
 ```
 
 | Flag | Meaning | Default |
@@ -229,6 +229,8 @@ wiki backlog [-h] [--title TITLE] [--content CONTENT] [--for REF] [--status STAT
 | `--title` | add: item title | none |
 | `--content` | add: item body | none |
 | `--for` | add: what the item is for (e.g. a plan id) | none |
+| `--plan` | add: link this item part_of a plan id (overrides WIKI_PLAN and the session binding) | none |
+| `--no-plan` | add: do not link this item to any plan | off |
 | `--status` | list: filter by state (open, picked_up, done, dropped) | none |
 | `--json` | list: emit JSON | off |
 
@@ -237,6 +239,11 @@ wiki backlog add --title "Review notes" --content "Check the release notes."
 ```
 
 Add captures an inbox item; states are `open`, `picked_up`, `done`, and `dropped`.
+
+Like `wiki capture`, `add` records provenance (agent, workspace, tab, pane,
+session, worktree) and links the item `part_of` the active session plan:
+`--plan P-NNNN` overrides, `--no-plan` suppresses, and a `--plan` naming no
+plan is rejected with exit 2.
 
 Actions: `add` creates an item, `list` shows items, and `set` changes the state of an inbox reference or page.
 

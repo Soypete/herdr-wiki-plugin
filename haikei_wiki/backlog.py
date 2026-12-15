@@ -34,8 +34,14 @@ def add(
     content: str,
     for_ref: str = "",
     provenance: Provenance | None = None,
+    links: list[dict] | None = None,
 ) -> Path:
-    """Capture a backlog item (type `backlog`, state open)."""
+    """Capture a backlog item (type `backlog`, state open).
+
+    `provenance` and `links` come from the caller (`wiki backlog add`
+    resolves them exactly like `wiki capture`: herdr context and the
+    session's plan); a bare `add()` call without them still works.
+    """
     extra = {"backlog_status": DEFAULT_STATE}
     if for_ref:
         extra["for"] = for_ref
@@ -43,6 +49,7 @@ def add(
         title=title,
         entity_type="backlog",
         content=content,
+        links=list(links) if links else [],
         extra=extra,
         provenance=provenance or Provenance(),
     )
