@@ -1,6 +1,6 @@
 # Contributing
 
-Contributions are welcome. Start with the [documentation](https://soypete.github.io/herdr-wiki-plugin/) and search existing issues before proposing a change. [Multi-wiki support](docs/developer-machines.md#multi-wiki-is-a-good-first-issue) is a good first issue.
+Contributions are welcome. Start with the [documentation](https://soypete.github.io/herdr-wiki-plugin/) and search existing issues before proposing a change. Named wikis have landed; the open multi-wiki follow-ups (choosing a wiki from the herdr session or the repository, search across several roots, claims scoped to the owning wiki, sharing a wiki between machines) are listed under [Multi-wiki](docs/developer-machines.md#multi-wiki).
 
 ## Development
 

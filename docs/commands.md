@@ -53,6 +53,9 @@ wiki search "release notes" --top-k 5
 
 Search is read-only; pending records are included unless excluded.
 
+With no matches, text output prints `no results for '<query>'` and exits `1`;
+with `--json` it prints an empty `results` array and exits `0`.
+
 ### show
 
 Read a full page or pending record after finding its reference.
@@ -442,7 +445,10 @@ wiki audit [-h] [--json] [--stale-days STALE_DAYS] [--repo-dir REPO_DIR] [--coll
 wiki audit --structural
 ```
 
-Read-only; use the finding to locate the record needing attention.
+Read-only; use the finding to locate the record needing attention. For
+`--collisions`, repo discovery can be overridden with `WIKI_AUDIT_REPOS`
+(JSON name → path) and `WIKI_AUDIT_REPO_DIRS` (colon-separated extra roots);
+see [environment variables](reference.md#environment-variables).
 
 ### migrate
 
@@ -493,6 +499,10 @@ Actions: `diff` compares the installed vocabulary with the starter; `export` emi
 `-h`, `--help` print help. `--wiki NAME` selects a named wiki and works before or after the command. Configure names in `wiki.toml`; see [named wikis](reference.md#named-wikis). Selection order is `--wiki`, `WIKI_PATH`, configured default, then the default wiki directory. An unknown name fails. A broken `wiki.toml` stops commands requiring a wiki with exit code `2` unless `WIKI_PATH` selects one; `--wiki` requires a readable configuration.
 
 Exit code `0` indicates success; `1` indicates an operation failed, and `2` indicates invalid arguments or configuration. Individual checks can return a nonzero result when they find a problem.
+
+`wiki search` is the main case: no matches exit `1` in text mode
+(`no results for '<query>'`) and `0` in `--json` mode (an empty `results`
+array).
 
 ## Common workflows
 

@@ -38,8 +38,13 @@ It also means:
 - **No server.** The wiki is plain files. Capture is an atomic rename into
   `inbox/`, and organize takes a file lock. There's no database or daemon to
   run (the scheduled organizer is optional).
-- **No network and no accounts.** Nothing leaves the machine unless you put
-  the wiki directory under git or sync it yourself.
+- **No network and no accounts.** Capture, organize and search are local file
+  operations. Nothing leaves the machine unless you put the wiki directory
+  under git or sync it yourself — or you enable semantic search: when
+  `WIKI_EMBED_MODEL` is set, search queries and record text are sent to the
+  configured embedding server (by default an Ollama-style endpoint on this
+  same machine, `127.0.0.1:11434`). See
+  [environment variables](reference.md#environment-variables).
 - **Local trust.** Anyone who can run a process as you can read and write the
   wiki. That's the same trust boundary as your shell history and your git
   checkouts. Don't capture secrets: the wiki is not a secret store.

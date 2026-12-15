@@ -82,7 +82,7 @@ Each agent gets a native skill that runs `wiki <args>`. See
 | Agent | Skill | Install |
 | --- | --- | --- |
 | opencode | `.opencode/skills/wiki/SKILL.md` | already allowed in this repo's `opencode.json`; copy the skill + `permission.skill.wiki = allow` to other projects |
-| Claude Code | `skills/claude/wiki/SKILL.md` | copy to `~/.claude/skills/wiki/` |
+| Claude Code | `skills/claude/wiki/` (SKILL.md plus `references/`) | copy the directory to `~/.claude/skills/wiki/` |
 | Codex | `skills/codex/` (plugin + marketplace) | `codex plugin marketplace add …/skills/codex && codex plugin add herdr-wiki --marketplace herdr-wiki` |
 
 Any agent can also run the CLI directly (`python3 -m haikei_wiki …`) without
@@ -149,6 +149,44 @@ herdr plugin config-dir herdr.wiki
 
 For migration instructions, see the [README migration guide](https://github.com/Soypete/herdr-wiki-plugin#migrating-from-haikeiwiki).
 
+### Environment variables
+
+| Variable | What it does | Format | Default | Where data goes |
+| --- | --- | --- | --- | --- |
+| `WIKI_PATH` | Wiki root for every command; overrides `[wikis] default` | filesystem path | unset: `[wikis] default`, else `~/code/wiki` | the wiki itself (`inbox/`, `wiki/`, `.index/`) |
+| `HERDR_PLUGIN_CONFIG_DIR` | Plugin configuration directory | filesystem path | `~/.config/herdr/plugins/herdr.wiki` | holds `tbox.toml`, `wiki.toml`, `worker-capacity.toml` |
+| `HERDR_PLUGIN_STATE_DIR` | Plugin state directory | filesystem path | `~/.local/state/herdr/plugins/herdr.wiki` | holds the organizer lock, `organize-daemon.log`, `last_search.json` |
+| `HERDR_SESSION` | Set by herdr in every pane. `wiki plan start` binds the new plan to it; `wiki capture` resolves the session's active bound plan and records it in provenance plus a `part_of` link. `--session` (plan) and `--plan` (capture) override it | session name | set by herdr; unset outside herdr — `plan start` then needs `--session NAME` or `--no-bind` | read by the CLI; stored in the wiki as the plan binding and `part_of` links |
+| `WIKI_EMBED_MODEL` | Turns on semantic search: search text is then sent to the embedding server | model name, e.g. `nomic-embed-text` | unset: semantic off, search is lexical only | embeddings cached in `<wiki>/.index/search.db` |
+| `WIKI_EMBED_URL` | Embedding server base URL | URL | `http://127.0.0.1:11434` | requests go to `<WIKI_EMBED_URL>/api/embeddings` |
+| `WIKI_SEARCH_QUERY` | Makes the search popup non-interactive: runs one query, prints the results, records them, exits | query text | unset: interactive popup | results recorded in `$HERDR_PLUGIN_STATE_DIR/last_search.json` (query, provenance, results) |
+| `WIKI_AUDIT_REPOS` | `wiki audit --collisions` repo discovery: explicit name → checkout map, checked first | JSON object, e.g. `{"my-repo": "/path/to/checkout"}` | unset: discovered from directories | read-only; nothing written |
+| `WIKI_AUDIT_REPO_DIRS` | `wiki audit --collisions` repo discovery: extra directories to search for checkouts, ahead of the built-in roots | colon-separated paths | unset: built-in roots only | read-only; nothing written |
+
+The capture popup's scripted variables (`WIKI_CAPTURE_TITLE`,
+`WIKI_CAPTURE_TYPE`, `WIKI_CAPTURE_CONTENT`, `WIKI_CAPTURE_LINKS`) are
+described in [drive a capture from a pane](#drive-a-capture-from-a-pane-non-interactive).
+
+#### Semantic search over HTTP
+
+`WIKI_EMBED_MODEL` is the switch that sends text over the network. Every
+indexed record and every query is POSTed to
+`<WIKI_EMBED_URL>/api/embeddings` as JSON:
+
+```json
+{"model": "<WIKI_EMBED_MODEL>", "prompt": "text to embed"}
+```
+
+The response must carry the vector as `embedding` (or `data[0].embedding`).
+The default URL, `http://127.0.0.1:11434`, is an Ollama-style server on the
+same machine; llama.cpp and vLLM expose the same route. Indexing sends the
+record title plus the first 512 characters of content; queries send the
+query text, also capped at 512 characters. With no `WIKI_EMBED_MODEL` set,
+nothing is sent anywhere and search is purely lexical. If the server is
+configured but not reachable, `wiki search` fails with a
+`urllib.error.URLError` traceback (capture still works); unset
+`WIKI_EMBED_MODEL` to search while the server is down.
+
 ### Named wikis
 
 One machine can hold more than one wiki, for example one per client or one
@@ -208,7 +246,7 @@ mode = "on-capture"
 min_pending = 5
 ```
 
-In `on-capture` mode a detached pass starts when the pending count reaches the threshold. The default is `auto = false`. In `interval` mode captures do not trigger a pass; run `wiki organize --daemon` under a supervisor, using `[organize] interval` (default `"15m"`) or `--interval SECONDS`.
+In `on-capture` mode a detached pass starts when the pending count reaches the threshold. The default is `auto = false`. In `interval` mode captures do not trigger a pass; `wiki organize --daemon` is then meant to run as one persistent loop on the `[organize] interval` cadence (default `"15m"`) under a supervisor that keeps the process alive (launchd `KeepAlive` with `RunAtLoad`, or any process supervisor). Do not start it on a timer: a `StartInterval` job would launch a new loop on every tick and the loops would stack. (The shipped launchd job uses `StartInterval` and relies on the default `on-capture` mode, where `--daemon` is a one-shot pass.) Known limitation: in the current release the persistent loop fails at startup with a `TypeError` (`loop() got an unexpected keyword argument 'interval_seconds'`), so `mode = "interval"` and `--daemon --interval SECONDS` are not usable yet; keep `mode = "on-capture"`.
 
 ### The closed capture vocabulary
 

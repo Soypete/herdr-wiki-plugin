@@ -10,7 +10,7 @@ See the [command reference](docs/commands.md) for all CLI commands and options.
 
 ## Requirements and install
 
-You need herdr 0.7.5 or later and Python 3.11 or later. There are no runtime Python dependencies. One wiki directory is shared per machine, by default `~/code/wiki`; set `WIKI_PATH` to choose another root. See [developer machines](docs/developer-machines.md).
+You need herdr 0.7.5 or later and Python 3.11 or later. There are no runtime Python dependencies. The default wiki is one shared directory at `~/code/wiki` (set `WIKI_PATH` to choose another root); you can also keep several named wikis and pick one per command with `--wiki` — see [named wikis](docs/reference.md#named-wikis). See [developer machines](docs/developer-machines.md).
 
 ```sh
 herdr plugin install Soypete/herdr-wiki-plugin
