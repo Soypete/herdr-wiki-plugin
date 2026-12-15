@@ -4,6 +4,15 @@
 
 ### Fixed
 
+- **`wiki plan <verb>` without a plan argument is a usage error, not a
+  crash.** `active`, `complete`, `interrupt` and `archive` raised an
+  unhandled TypeError (exit 1 with a traceback), `extend` and `bind`
+  printed `no such plan: ` with an empty name, and `show` printed
+  `no such plan: None`. Each now prints one argparse-style line
+  (`wiki plan: error: plan <verb> needs a plan page or id`) to stderr and
+  exits 2, writing nothing to stdout. `start`, `status` and `unbind`
+  still work without a page.
+
 - **First-run tbox.toml seeding no longer races concurrent captures.**
   `seed_config_dir()` copied the starter with `shutil.copyfile`, which
   creates tbox.toml empty before filling it, so on a fresh setup a second
