@@ -826,6 +826,10 @@ _PLAN_USAGE = (
     "active|complete|interrupt|archive [<plan id or page>]"
 )
 
+# Verbs that act on one plan: they must be told which plan. start, status and
+# unbind legitimately run without a page.
+_PLAN_PAGE_VERBS = ("show", "bind", "extend", "active", "complete", "interrupt", "archive")
+
 
 def _plan_default_ttl() -> str:
     """[plans] default_ttl from wiki.toml, else the built-in 7d."""
@@ -935,8 +939,11 @@ def _plan_status() -> int:
 
 
 def _plan(args) -> int:
-    reg = PlanRegistry(wiki_root())
     cmd = args.plan_cmd
+    if cmd in _PLAN_PAGE_VERBS and not args.page:
+        print(f"wiki plan: error: plan {cmd} needs a plan page or id", file=sys.stderr)
+        return 2
+    reg = PlanRegistry(wiki_root())
     session = getattr(args, "session", None) or os.environ.get("HERDR_SESSION", "")
     try:
         if cmd == "start":

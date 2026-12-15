@@ -4,6 +4,8 @@ import json
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+import pytest
+
 from haikei_wiki import cli
 from haikei_wiki.plan_registry import PlanRegistry
 
@@ -20,6 +22,7 @@ def _cli_env(tmp_path, monkeypatch, session="v2"):
     cfg = tmp_path / "cfg"
     cfg.mkdir()
     (cfg / "tbox.toml").write_text(STARTER.read_text())
+    monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("WIKI_PATH", str(wiki))
     monkeypatch.setenv("HERDR_PLUGIN_CONFIG_DIR", str(cfg))
     monkeypatch.delenv("WIKI_PLAN", raising=False)
@@ -119,6 +122,34 @@ def test_cli_plan_show_lists_part_of_records(tmp_path, monkeypatch, capsys):
     data = json.loads(capsys.readouterr().out)
     assert data["plan"]["plan_id"] == "P-0001"
     assert sorted(r["title"] for r in data["records"]) == ["stuck", "worker done"]
+
+
+# --- verbs that need a page ---------------------------------------------
+
+
+@pytest.mark.parametrize("verb", ["show", "bind", "extend", "active", "complete", "interrupt", "archive"])
+def test_cli_plan_verb_without_page_is_a_usage_error(tmp_path, monkeypatch, capsys, verb):
+    """plan <verb> without a page is one argparse-style error, exit 2.
+
+    One test per verb that needs a page (bug 2026-12-15: active/complete/
+    interrupt/archive crashed with a TypeError traceback, extend/bind printed
+    'no such plan: ' with an empty name, show printed 'no such plan: None').
+    """
+    _cli_env(tmp_path, monkeypatch)
+    for page in (None, ""):
+        assert cli.main(["plan", verb] + ([page] if page is not None else [])) == 2, verb
+        captured = capsys.readouterr()
+        assert captured.out == "", (verb, captured.out)
+        assert captured.err == f"wiki plan: error: plan {verb} needs a plan page or id\n", (verb, captured.err)
+
+
+def test_cli_plan_verbs_without_a_page_still_work(tmp_path, monkeypatch, capsys):
+    """status and unbind legitimately run without a page; start is covered above."""
+    _cli_env(tmp_path, monkeypatch)
+    assert cli.main(["plan", "status"]) == 0
+    assert "no active, interrupted or expired plans" in capsys.readouterr().out
+    assert cli.main(["plan", "unbind"]) == 0
+    assert "no binding" in capsys.readouterr().out
 
 
 def test_cli_plan_start_outside_herdr_needs_session_or_no_bind(tmp_path, monkeypatch):
