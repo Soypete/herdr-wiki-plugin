@@ -958,6 +958,10 @@ def _plan(args) -> int:
             print(f"session {session!r} -> {args.page}{moved}")
             return 0
         if cmd == "unbind":
+            if not session:
+                # A session-less unbind used to print "session '' unbound" —
+                # a usage error like the other plan verbs instead.
+                raise PlanError("no herdr session: run inside herdr or pass --session")
             previous = reg.unbind(session)
             print(f"session {session!r} unbound" + (f" from {previous}" if previous else " (no binding)"))
             return 0

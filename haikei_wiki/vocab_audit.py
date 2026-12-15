@@ -1,9 +1,10 @@
 """Advisory vocabulary audit: domain, range and unknown-term findings.
 
-Read-only. The write boundary only enforces that types and predicates exist;
-domain and range axioms (see starter_tbox.toml) are checked here, after the
-fact, because agents legitimately stretch predicates across types and a
-link target's type is often unknown when the capture is written.
+Read-only. The write boundary enforces that types and predicates exist, and
+since 2026-12-15 also link ranges (haikei_wiki/link_targets.py: a ranged
+predicate's target must resolve into range; `part_of` must resolve at all).
+Domain stays advisory here, and this audit keeps reporting range findings on
+records written before that change.
 
 A target is resolved to an entity type when it is an `inbox:<id>` reference
 or the exact (case-insensitive) title of a record. Everything else (issue

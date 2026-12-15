@@ -184,3 +184,68 @@ def test_organize_files_plan_page_with_id_and_sweeps_expiry(tmp_path, monkeypatc
     organize(wiki)
     assert reg.get("P-0001").status == "expired"
     assert parse_frontmatter(page.read_text())[0]["status"] == "expired"
+
+
+# --- part_of range enforcement (CLI) ----------------------------------------
+
+
+def test_cli_capture_rejects_part_of_pointing_at_a_claim(tmp_path, monkeypatch, capsys):
+    """The live bug: part_of accepted a claim capture id and a handoff page."""
+    wiki = _cli_env(tmp_path, monkeypatch)
+    assert cli.main(["plan", "start", "--title", "plans", "--content", "x"]) == 0
+    assert cli.main(["capture", "--title", "claim a", "--type", "claim",
+                     "--content", "c"]) == 0
+    capsys.readouterr()  # drain plan start + capture output
+    claim_id = sorted(p.stem for p in (wiki / "inbox").glob("*.json")
+                      if json.loads(p.read_text())["entity_type"] == "claim")[0]
+
+    rc = cli.main(["capture", "--title", "h", "--type", "handoff", "--content", "c",
+                   "--link", "part_of:" + claim_id])
+    assert rc == 2
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err.startswith("REJECTED:")
+    assert "part_of" in captured.err
+    # no handoff record was written
+    types = [json.loads(p.read_text())["entity_type"] for p in (wiki / "inbox").glob("*.json")]
+    assert types.count("handoff") == 0
+
+
+def test_cli_plan_show_lists_filed_page_after_organize(tmp_path, monkeypatch, capsys):
+    """Members used to list as inbox:processed:<id> once organized; the filed
+    page path is the useful ref. Pending members keep their inbox ref."""
+    from haikei_wiki.organizer import organize
+
+    wiki = _cli_env(tmp_path, monkeypatch)
+    assert cli.main(["plan", "start", "--title", "plans", "--content", "x"]) == 0
+    assert cli.main(["capture", "--title", "handoff one", "--type", "handoff",
+                     "--content", "c"]) == 0
+    organize(wiki)
+    assert cli.main(["capture", "--title", "handoff two", "--type", "handoff",
+                     "--content", "c"]) == 0  # stays pending
+
+    assert cli.main(["plan", "show", "P-0001"]) == 0
+    out = capsys.readouterr().out
+    assert "inbox:processed:" not in out
+    assert "wiki/handoff/" in out
+    assert "inbox:" in out  # the pending member keeps its inbox ref
+
+    assert cli.main(["plan", "show", "P-0001", "--json"]) == 0
+    data = json.loads(capsys.readouterr().out)
+    pending = [r for r in data["records"] if r["ref"].startswith("inbox:")]
+    filed = [r for r in data["records"] if r["ref"].startswith("wiki/handoff/")]
+    assert len(pending) == 1 and len(filed) == 1
+    stems = {p.stem for p in (wiki / "inbox" / "processed").glob("*.json")}
+    assert filed[0]["ref"].removeprefix("wiki/handoff/").removesuffix(".md") in stems
+
+
+def test_cli_plan_unbind_without_session_is_a_usage_error(tmp_path, monkeypatch, capsys):
+    """plan unbind without a session used to print "session '' unbound"."""
+    _cli_env(tmp_path, monkeypatch, session=None)
+    assert cli.main(["plan", "unbind"]) == 2
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err == "plan unbind: no herdr session: run inside herdr or pass --session\n"
+    # --session still unbinds
+    assert cli.main(["plan", "unbind", "--session", "s1"]) == 0
+    assert "no binding" in capsys.readouterr().out

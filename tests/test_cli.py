@@ -203,6 +203,7 @@ def test_cli_graph_subprocess(tmp_path, monkeypatch):
 def test_cli_search_plan_filter_and_expand_on_inbox_subprocess(tmp_path, monkeypatch):
     wiki = _isolate(tmp_path, monkeypatch)
     assert cli.main(["plan", "start", "--title", "ship v2", "--content", "plan body", "--no-bind"]) == 0
+    assert cli.main(["plan", "start", "--title", "other", "--content", "other body", "--no-bind"]) == 0  # P-0002
     assert cli.main(
         ["capture", "--title", "in plan", "--type", "claim", "--content", "zebra in plan", "--plan", "P-0001"]
     ) == 0

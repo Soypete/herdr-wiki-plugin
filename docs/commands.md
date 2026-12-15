@@ -159,6 +159,8 @@ wiki capture --title "Release notes" --type claim --content "Review the release 
 
 Prints the inbox record path; search can find it before organization. The type and link predicates must be in the configured vocabulary.
 
+A link predicate with a `range` axiom must point in range: `part_of` must point at a plan — a plan id (`P-0001`), a plan page path, or the capture id of a plan (pending in the inbox or already organized); anything else is rejected with a `REJECTED:` line. For other ranged predicates (e.g. `acknowledges`) a target that resolves to a wiki record must be of a type inside the predicate's range; out-of-wiki targets stay allowed and are reported by `wiki audit --vocabulary`.
+
 ## Organizing
 
 ### organize
@@ -211,7 +213,7 @@ wiki plan start --title "Release" --content "- [ ] Review notes" --no-bind
 
 Start allocates an ID; lifecycle actions update the plan and may clear its session binding.
 
-Actions: `start` creates a plan; `status` lists plans needing attention; `show` reads one; `bind` and `unbind` manage session bindings; `extend` adds time; `active`, `complete`, `interrupt`, and `archive` are lifecycle verbs — `active` sets a plan's status back to active. Use a plan ID such as `P-0001` as the `page` argument where required.
+Actions: `start` creates a plan; `status` lists plans needing attention; `show` reads one (members linked `part_of` the plan are listed by their filed page path once organized, by their inbox ref while pending); `bind` and `unbind` manage session bindings (`unbind` needs a session — inside herdr it takes `HERDR_SESSION`, otherwise pass `--session`); `extend` adds time; `active`, `complete`, `interrupt`, and `archive` are lifecycle verbs — `active` sets a plan's status back to active. Use a plan ID such as `P-0001` as the `page` argument where required.
 
 ### backlog
 

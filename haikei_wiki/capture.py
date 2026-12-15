@@ -22,6 +22,7 @@ from datetime import datetime
 from pathlib import Path
 
 from .context import Provenance
+from .link_targets import check_ranges
 from .search_index import index_capture_record
 from .vocabulary import Vocabulary, VocabularyViolation
 
@@ -203,6 +204,10 @@ class CaptureInbox:
         predicate. Nothing is normalized or coerced.
         """
         vocab.check_capture(capture.entity_type, capture.links)
+        # Range axioms are enforced here (the write boundary), not just by
+        # the advisory audit: the target of a ranged predicate must resolve
+        # to a record or page of a type inside the range (part_of → plan).
+        check_ranges(self.wiki_path, capture.links, vocab)
         if vocab.missing_part_of(capture.links):
             # Owner decision (PR 7): part_of is never fatal. One stderr line,
             # the capture still lands.
