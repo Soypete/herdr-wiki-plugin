@@ -38,7 +38,7 @@ wiki search [-h] [--top-k TOP_K] [--no-inbox] [--json] [--mode {hybrid,lexical,s
 | `--top-k` | Maximum results. | 10 |
 | `--no-inbox` | exclude pending inbox records (by default they are included) | off |
 | `--json` | Print JSON. | off |
-| `--mode` | retrieval mode (default hybrid; degrades to lexical offline) | hybrid |
+| `--mode` | retrieval mode (default hybrid; degrades to lexical offline; semantic fails if the configured embedding server is unreachable) | hybrid |
 | `--explain` | show per-result score breakdown (--json adds a search meta block) | off |
 | `--type` | filter by record type (claim, decision, handoff, …) | none |
 | `--since` | only records created within a window (24h, 7d) or after a date | none |
@@ -504,7 +504,9 @@ Exit code `0` indicates success; `1` indicates an operation failed, and `2` indi
 
 `wiki search` is the main case: no matches exit `1` in text mode
 (`no results for '<query>'`) and `0` in `--json` mode (an empty `results`
-array).
+array). With `--mode semantic` and an unreachable embedding server, search
+prints one line on stderr and exits `2`; hybrid mode (the default) degrades
+to lexical with one warning line on stderr and the usual exit code.
 
 ## Common workflows
 

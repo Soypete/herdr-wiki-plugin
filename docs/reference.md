@@ -184,10 +184,18 @@ The default URL, `http://127.0.0.1:11434`, is an Ollama-style server on the
 same machine; llama.cpp and vLLM expose the same route. Indexing sends the
 record title plus the first 512 characters of content; queries send the
 query text, also capped at 512 characters. With no `WIKI_EMBED_MODEL` set,
-nothing is sent anywhere and search is purely lexical. If the server is
-configured but not reachable, `wiki search` fails with a
-`urllib.error.URLError` traceback (capture still works); unset
-`WIKI_EMBED_MODEL` to search while the server is down.
+nothing is sent anywhere and search is purely lexical.
+
+If the server is configured but unreachable (or returns a malformed reply),
+`wiki search` keeps working: hybrid mode falls back to the lexical index,
+prints one warning line to stderr
+(`wiki search: embedding server unreachable at <url>; showing lexical
+results`) and exits with the usual search code; `--json` stays valid JSON on
+stdout with the warning on stderr only. Explicit `--mode semantic` fails
+instead, with one line on stderr and exit code `2` (the CLI's
+configuration-error code). Capture and organize keep indexing records
+lexically while the server is down; a record's embedding is written the next
+time that record is indexed after the server is back.
 
 ### Named wikis
 
