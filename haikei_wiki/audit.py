@@ -31,6 +31,8 @@ import json
 import os
 import re
 import subprocess
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -199,18 +201,113 @@ def discover_repos(extra_dirs=None) -> dict:
 # ---------------------------------------------------------------------------
 
 
+_GRAPHQL_CHUNK = 100  # aliased pullRequest lookups per graphql query
+_BATCH_SLACK = 50  # newest-window slack over the highest requested number
+_BATCH_LIMIT_CAP = 2000  # bound the one-shot pr-list window (fallback covers the rest)
+_BATCH_WORKERS = 4  # concurrent per-repo batch lookups
+
+
+class _PrDiskCache:
+    """On-disk cache of immutable PR states, in the plugin state dir.
+
+    Only MERGED and CLOSED are stored (a PR never un-merges); OPEN is never
+    cached because it can change. Keyed 'owner/name#number' -> state.
+    """
+
+    def __init__(self, path):
+        self._path = Path(path) if path else None
+        self._states = {}
+        self._loaded = False
+        self._dirty = False
+        self._lock = threading.Lock()
+
+    def _load(self):
+        if self._loaded or self._path is None:
+            self._loaded = True
+            return
+        self._loaded = True
+        try:
+            data = json.loads(self._path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return
+        if isinstance(data, dict):
+            self._states = {
+                k: v for k, v in data.items() if v in ("MERGED", "CLOSED")
+            }
+
+    def get(self, repo: str, number: int):
+        with self._lock:
+            self._load()
+            return self._states.get(f"{repo}#{number}")
+
+    def put(self, repo: str, number: int, state):
+        if state not in ("MERGED", "CLOSED"):
+            return  # OPEN (and unknown) never cached
+        with self._lock:
+            self._load()
+            key = f"{repo}#{number}"
+            if self._states.get(key) == state:
+                return
+            self._states[key] = state
+            self._dirty = True
+
+    def flush(self):
+        if self._path is None:
+            return
+        with self._lock:
+            if not self._dirty:
+                return
+            try:
+                self._path.parent.mkdir(parents=True, exist_ok=True)
+                tmp = self._path.with_name(
+                    f"{self._path.name}.{os.getpid()}.{threading.get_ident()}.tmp"
+                )
+                try:
+                    tmp.write_text(
+                        json.dumps(self._states, indent=1, sort_keys=True),
+                        encoding="utf-8",
+                    )
+                    os.replace(tmp, self._path)
+                    self._dirty = False
+                finally:
+                    if tmp.exists():
+                        tmp.unlink()
+            except OSError:
+                pass  # cache write failures never fail the audit
+
+
+def _plugin_state_dir() -> Path:
+    from .organizer import state_dir as _state_dir
+
+    return _state_dir()
+
+
 class GithubResolver:
-    def __init__(self, gh_bin="gh", timeout=12):
+    def __init__(self, gh_bin="gh", timeout=12, cache_path=None, batch_workers=_BATCH_WORKERS):
         self._gh = gh_bin
         self._timeout = timeout
+        self._batch_timeout = max(timeout * 4, 45)
         self._cache = {}
+        self._disk = _PrDiskCache(
+            cache_path if cache_path is not None else _plugin_state_dir() / "audit-pr-state.json"
+        )
+        self._batch_workers = batch_workers
 
     def pr_state(self, repo: str, number: int):
         """Return 'OPEN', 'MERGED', or 'CLOSED'; None when gh is unavailable
-        or the PR cannot be resolved in that repo."""
+        or the PR cannot be resolved in that repo.
+
+        Serves from the batch cache, then the on-disk cache (MERGED/CLOSED
+        only), then falls back to one 'gh pr view' per PR - which is also
+        the whole story when prefetch() was not called or did not answer.
+        """
         key = (repo, number)
         if key in self._cache:
             return self._cache[key]
+        state = self._disk.get(repo, number)
+        if state is not None:
+            self._cache[key] = state
+            return state
         state = None
         try:
             out = subprocess.run(
@@ -234,7 +331,112 @@ class GithubResolver:
         except (OSError, subprocess.TimeoutExpired, ValueError):
             state = None
         self._cache[key] = state
+        if state in ("MERGED", "CLOSED"):
+            self._disk.put(repo, number, state)
+            self._disk.flush()
         return state
+
+    def prefetch(self, pairs):
+        """Batch-resolve PR states before the per-page checks run.
+
+        pairs: {repo: {number, ...}} - every PR number the checks may look
+        up. One 'gh api graphql' call per chunk of 100 numbers per repo (one
+        chunk for typical wikis), repos in parallel with a small bound, so
+        the cost is a call per repo instead of a call per PR. Numbers the
+        batch does not answer (deleted PR, repo gone, gh unauthenticated)
+        fall back to the per-PR 'gh pr view' path in pr_state, exactly as
+        before. Never raises: gh problems degrade to per-PR behavior.
+        """
+        if not pairs:
+            return
+        batches = []
+        for repo, numbers in sorted(pairs.items()):
+            todo = [
+                n
+                for n in sorted(numbers)
+                if (repo, n) not in self._cache
+                and self._disk.get(repo, n) is None
+            ]
+            if todo:
+                batches.append((repo, todo))
+        if not batches:
+            return
+
+        def safe_fetch(batch):
+            try:
+                self._fetch_batch(*batch)
+            except Exception:
+                pass  # a batch failure must never fail the audit
+
+        workers = max(1, min(self._batch_workers, len(batches)))
+        if workers == 1:
+            for batch in batches:
+                safe_fetch(batch)
+            return
+        with ThreadPoolExecutor(max_workers=workers) as ex:
+            list(ex.map(safe_fetch, batches))
+
+    def _fetch_batch(self, repo: str, numbers):
+        """One graphql query per chunk of numbers; fills the caches.
+
+        A missing answer (null alias, error reply, gh failure) leaves the
+        number uncached so pr_state falls back to 'gh pr view' for it.
+        """
+        owner, _, name = repo.partition("/")
+        # Only plain owner/name repos go through graphql; anything else (and
+        # any gh failure) degrades to the per-PR path.
+        if not owner or not name or "/" in name:
+            return
+        if not re.fullmatch(r"[A-Za-z0-9_.-]+", owner) or not re.fullmatch(
+            r"[A-Za-z0-9_.-]+", name
+        ):
+            return
+        for chunk in range(0, len(numbers), _GRAPHQL_CHUNK):
+            part = numbers[chunk : chunk + _GRAPHQL_CHUNK]
+            aliases = " ".join(
+                f"a{i}: pullRequest(number: {n}) {{ state }}"
+                for i, n in enumerate(part)
+            )
+            query = (
+                f'query{{repository(owner:"{owner}",name:"{name}")'
+                f"{{{aliases}}}}}"
+            )
+            try:
+                out = subprocess.run(
+                    [self._gh, "api", "graphql", "-f", f"query={query}"],
+                    capture_output=True,
+                    text=True,
+                    timeout=self._batch_timeout,
+                )
+            except (OSError, subprocess.TimeoutExpired):
+                return
+            # gh api graphql exits non-zero when the reply carries GraphQL
+            # errors (e.g. ONE alias names a PR that does not exist) - but the
+            # data JSON still arrives on stdout. Parse it and harvest what is
+            # there; only a missing/unparseable reply falls back per-PR.
+            data = None
+            if out.stdout:
+                try:
+                    data = json.loads(out.stdout)
+                except ValueError:
+                    data = None
+            if not isinstance(data, dict):
+                return
+            reply = data.get("data")
+            if not isinstance(reply, dict):
+                return  # errors (unknown repo, bad token) -> per-PR fallback
+            repository = reply.get("repository")
+            if not isinstance(repository, dict):
+                return
+            for i, n in enumerate(part):
+                node = repository.get(f"a{i}")
+                if not isinstance(node, dict):
+                    continue  # PR does not exist (or is invisible): fallback
+                state = node.get("state")
+                if state in ("OPEN", "MERGED", "CLOSED"):
+                    self._cache[(repo, n)] = state
+                    self._disk.put(repo, n, state)
+        self._disk.flush()
 
 
 # ---------------------------------------------------------------------------
@@ -670,7 +872,7 @@ _UNTRACKED_REPO = re.compile(
 )
 
 
-def _check_dead_branch(page: Path, text: str, repos: dict):
+def _check_dead_branch(page: Path, text: str, repos: dict, branch_cache=None):
     findings = []
     low = text.lower()
     if any(g in low for g in _BRANCH_GONE_GUARDS):
@@ -683,7 +885,12 @@ def _check_dead_branch(page: Path, text: str, repos: dict):
     name = next(iter(tok))
     if name not in repos:
         return findings
-    branch_set = _branch_set(repos[name])
+    if branch_cache is None:
+        branch_cache = {}
+    root = repos[name]
+    if root not in branch_cache:
+        branch_cache[root] = _branch_set(root)
+    branch_set = branch_cache[root]
     seen = set()
     for m in _BRANCH_RE.finditer(text):
         branch = m.group(1).rstrip(".,;:)")
@@ -779,15 +986,60 @@ def _pr_repos_to_check(text: str, n: int, gh_by_token: dict):
     return None
 
 
+def _merged_pr_gh_map(text: str):
+    """The gh_by_token map _check_merged_pr builds: canonical tokens plus
+    explicit 'owner/repo' refs from the page text."""
+    gh_by_token = {t: TOKEN_TO_GH[t] for t in _repo_name_tokens(text) if t in TOKEN_TO_GH}
+    for er in _explicit_repos(text):
+        gh_by_token.setdefault(er, er)
+    return gh_by_token
+
+
+def _blocks_pr_gh_map(text: str):
+    """The gh_by_token map the blocker check builds: canonical tokens only
+    (explicit 'owner/repo#N' refs are NOT honored there)."""
+    return {t: TOKEN_TO_GH[t] for t in _repo_name_tokens(text) if t in TOKEN_TO_GH}
+
+
+def _collect_pr_lookups(texts) -> dict:
+    """Every (repo, number) pair the PR checks may resolve, {repo: {numbers}}.
+
+    Mirrors the lookup logic of _check_merged_pr and the 'Blocks PR N' half
+    of _check_resolved_blockers so run_audit can batch-resolve them per repo
+    before the checks run. A superset is harmless (extra cache entries); a
+    missing pair would just fall back to a per-PR lookup. The blocker half
+    collects unconditionally - whether it actually runs depends on the
+    decision half of that check, which is cheap to over-cover.
+    """
+    pairs = {}
+    for text in texts:
+        low = text.lower()
+        if _OPEN_ASSERT.search(low):
+            gh_by_token = _merged_pr_gh_map(text)
+            if gh_by_token:
+                for n in _pr_numbers(text):
+                    repos = _pr_repos_to_check(text, n, gh_by_token)
+                    if repos:
+                        for repo in repos:
+                            pairs.setdefault(repo, set()).add(n)
+        for m in _BLOCKS_PR.finditer(text):
+            num = int(m.group(1))
+            before = text[max(0, m.start() - 12) : m.start()].lower()
+            if "not" in before:
+                continue
+            repos = _pr_repos_to_check(text, num, _blocks_pr_gh_map(text))
+            if repos:
+                for repo in repos:
+                    pairs.setdefault(repo, set()).add(num)
+    return pairs
+
+
 def _check_merged_pr(page: Path, text: str, gh: GithubResolver):
     findings = []
     low = text.lower()
     if not _OPEN_ASSERT.search(low):
         return findings
-    tok = _repo_name_tokens(text)
-    gh_by_token = {t: TOKEN_TO_GH[t] for t in tok if t in TOKEN_TO_GH}
-    for er in _explicit_repos(text):
-        gh_by_token.setdefault(er, er)
+    gh_by_token = _merged_pr_gh_map(text)
     if not gh_by_token:
         return findings
     sentences = _SENTENCE_SPLIT.split(text)
@@ -1029,12 +1281,9 @@ def _check_resolved_blockers(pages, gh: GithubResolver):
                 before = text[max(0, m.start() - 12) : m.start()].lower()
                 if "not" in before:
                     continue
-                gh_by_token = {
-                    t: TOKEN_TO_GH[t]
-                    for t in _repo_name_tokens(text)
-                    if t in TOKEN_TO_GH
-                }
-                repos_to_check = _pr_repos_to_check(text, num, gh_by_token)
+                repos_to_check = _pr_repos_to_check(
+                    text, num, _blocks_pr_gh_map(text)
+                )
                 if not repos_to_check:
                     continue
                 state = None
@@ -1461,11 +1710,21 @@ def run_audit(
         now = now.replace(tzinfo=timezone.utc)
 
     pages = _coordination_pages(wiki_path)
+    texts = [page.read_text() for page in pages]
+
+    # Batch-resolve every PR state the checks below will ask for: one graphql
+    # call per repo (chunks of 100 numbers) instead of one 'gh pr view' per
+    # PR. Numbers the batch does not answer fall back to per-PR lookups, so
+    # findings are identical to the sequential path.
+    prefetch = getattr(gh, "prefetch", None)
+    if callable(prefetch):
+        prefetch(_collect_pr_lookups(texts))
+
     findings = []
-    for page in pages:
-        text = page.read_text()
+    branch_cache = {}  # repo path -> branch names, one git pair per repo
+    for page, text in zip(pages, texts):
         findings += _check_dead_citation(page, text, repos)
-        findings += _check_dead_branch(page, text, repos)
+        findings += _check_dead_branch(page, text, repos, branch_cache)
         findings += _check_merged_pr(page, text, gh)
     findings += _check_unresolved_claims(pages, stale_days, now)
     findings += _check_resolved_blockers(pages, gh)
