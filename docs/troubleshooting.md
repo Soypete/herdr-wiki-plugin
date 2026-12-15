@@ -49,13 +49,21 @@ REJECTED: link predicate 'nosuchpred' violates constraint 'link predicate must b
 `wiki vocab diff` compares the loaded vocabulary with the starter and
 shows what changed; `wiki vocab export` prints the full loaded vocabulary.
 
-## `urllib.error.URLError: <urlopen error [Errno 61] Connection refused>` (exit 1)
+## `wiki search: embedding server unreachable at <url>; showing lexical results`
 
-`WIKI_EMBED_MODEL` is set, so search sends text to the embedding server at
-`WIKI_EMBED_URL` (default `http://127.0.0.1:11434`), and the server is not
-running. Start the server, or unset `WIKI_EMBED_MODEL` to search with the
-lexical index (see [semantic search](reference.md#semantic-search-over-http)).
-Capture still works while the server is down.
+`WIKI_EMBED_MODEL` is set, so search normally sends text to the embedding
+server at `WIKI_EMBED_URL` (default `http://127.0.0.1:11434`), and the server
+is not running (or returned a malformed reply). This line is a warning, not a
+failure: hybrid search already fell back to the lexical index and exited with
+the usual search code. Start the server to get semantic results back, or
+unset `WIKI_EMBED_MODEL` to silence the warning (see
+[semantic search](reference.md#semantic-search-over-http)).
+
+With an explicit `--mode semantic`, search does not fall back: it prints one
+line on stderr (`wiki search: embedding server unreachable at <url>: ...`)
+and exits `2`. Capture and organize keep working while the server is down;
+records are indexed lexically and embeddings are caught up when the server
+returns.
 
 ## Reporting a bug
 
