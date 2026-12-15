@@ -33,10 +33,13 @@ STARTER = ROOT / "haikei_wiki" / "starter_tbox.toml"
 #   unchanged (renaming it is not a one-line change; it needs unload/load
 #   docs for existing installs)
 # - skills/README.md: points at that unchanged launchd plist
+# - docs/install.md: documents installing and removing that unchanged
+#   launchd plist
 # - tests/test_plugin_id.py: this sweep itself names the old id
 ALLOWED_LEGACY_ID_FILES = {
     "CHANGELOG.md",
     "README.md",
+    "docs/install.md",
     "haikei_wiki/vocabulary.py",
     "scripts/com.haikei.wiki-organize.plist",
     "skills/README.md",

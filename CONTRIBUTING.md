@@ -9,10 +9,18 @@ Clone the repository, then link the checkout into herdr:
 ```sh
 herdr plugin link /path/to/herdr-wiki-plugin
 herdr plugin action list --plugin herdr.wiki
-python3 -m pytest -q
 ```
 
-Use test-driven development for behavior changes: write a meaningful failing test, implement the change, and run the relevant tests and the full suite. The runtime uses the Python standard library; development requires pytest.
+Set up a virtual environment with the dev extra, the same install CI uses:
+
+```sh
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -e ".[dev]"
+python -m pytest -q
+```
+
+Use test-driven development for behavior changes: write a meaningful failing test, implement the change, and run the relevant tests and the full suite. The runtime uses the Python standard library; the `dev` extra adds pytest.
 
 On every pull request and every push to `main`, CI runs the skill sync check and the full test suite on Linux (Python 3.11, 3.12 and 3.13). The same steps run on macOS (Python 3.13) on every push to `main`, once a week and on demand, but not on pull requests. The skill evals are not part of CI; run them by hand.
 

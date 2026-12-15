@@ -69,7 +69,9 @@ everywhere.
 **One-time setup** — put the launcher on PATH:
 
 ```
+mkdir -p ~/.local/bin
 ln -s "$(pwd)/bin/wiki" ~/.local/bin/wiki
+command -v wiki || echo 'add ~/.local/bin to your PATH'
 ```
 
 For syntax and examples, see the [command reference](commands.md). Python 3.11 or later is required.

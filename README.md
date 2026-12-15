@@ -22,11 +22,18 @@ For agent CLI access, clone the repository and put the launcher on your PATH:
 
 ```sh
 git clone https://github.com/Soypete/herdr-wiki-plugin
+mkdir -p ~/.local/bin
 ln -s "$PWD/herdr-wiki-plugin/bin/wiki" ~/.local/bin/wiki
+command -v wiki || echo 'add ~/.local/bin to your PATH'
 wiki search "your topic"
 wiki capture --title "A decision" --type decision --content "What we chose and why"
 wiki organize
 ```
+
+[Install, upgrade and uninstall](docs/install.md) covers requirements, the
+declared-versus-tested compatibility matrix, upgrades, removal and a
+first-run walkthrough; [troubleshooting](docs/troubleshooting.md) lists
+common errors and how to report a bug.
 
 In herdr, `prefix+w` opens search and `prefix+W` opens capture. The default workspace picker may also use `prefix+w`; rebind one if they conflict. See [agent skills](skills/README.md), [worker identity](docs/setting-up-a-worker-identity.md), and [contributing](CONTRIBUTING.md).
 

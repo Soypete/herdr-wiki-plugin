@@ -48,13 +48,20 @@ everywhere.
 
 ### One-time setup: put `wiki` on PATH
 
-Every skill calls the `wiki` launcher. Symlink it onto PATH once:
+Every skill calls the `wiki` launcher. Symlink it onto PATH once and check
+that the shell finds it:
 
 ```
+mkdir -p ~/.local/bin
 ln -s "$(pwd)/bin/wiki" ~/.local/bin/wiki
+command -v wiki || echo 'add ~/.local/bin to your PATH'
 ```
 
-(`~/.local/bin` is on PATH by default.) Verify:
+(`~/.local/bin` is on PATH by default on most Linux distributions, but not
+in a default macOS shell; if `command -v wiki` prints nothing, add
+`export PATH="$HOME/.local/bin:$PATH"` to your shell profile — `~/.zshrc`
+for zsh, `~/.bashrc` or `~/.bash_profile` for bash, or run
+`fish_add_path ~/.local/bin` in fish — then open a new shell.) Verify:
 
 ```
 wiki stats
