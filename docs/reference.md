@@ -4,6 +4,8 @@ title: Reference
 
 # Reference
 
+For all CLI commands and options, see the [command reference](commands.md).
+
 ## Keybindings
 
 | Keys | Action |
@@ -70,40 +72,7 @@ everywhere.
 ln -s "$(pwd)/bin/wiki" ~/.local/bin/wiki
 ```
 
-Then the commands are:
-
-```
-wiki search <query> [--top-k N] [--no-inbox] [--json] [--expand N] [--status STATUS] [--plan PLAN]
-wiki inbox [--json]
-wiki stats
-wiki capture --title T --type T --content C [--link p:t ...]
-wiki organize
-wiki audit [--json] [--stale-days N] [--structural] [--vocabulary]
-wiki claim --repo <owner/name> --paths <globs> [--branch BRANCH] [--pr PR] [--owner OWNER] [--expires DURATION]
-wiki claims [--repo REPO] [--paths GLOBS] [--json]
-wiki release <claim-id>
-wiki reserve --repo <owner/name> --kind KIND --value VALUE [--owner OWNER]
-wiki supersede <page-path> --by <page-path-or-url> [--reason REASON]
-wiki withdraw <page-path> --reason REASON
-wiki graph <ref> [--depth N] [--json]
-wiki backlog add --title T --content C [--for REF]
-wiki backlog list [--status STATE] [--json]
-wiki backlog set <ref> <state>
-wiki plan start --title T --content C [--ttl 7d]
-wiki plan bind P-0042 [--session SESSION]
-wiki plan extend P-0042 --by 3d
-wiki plan show P-0042 [--json]
-wiki archive page <path>
-wiki archive inbox <id>
-wiki restore <path-or-id>
-wiki vocab diff [--json]
-wiki vocab export --ttl [--starter]
-wiki migrate vocabulary [--yes] [--definitions]
-wiki delete page <path>
-wiki delete inbox <id>
-```
-
-`wiki inbox [--json]` lists pending captures, newest first. Search can expand results by link hops, filter lifecycle status, or restrict results to a plan. `wiki graph <ref>` traverses links from a page or `inbox:<id>`. Backlog states are `open`, `picked_up`, `done` and `dropped`. Archive, restore and delete are owner-only; agents supersede or withdraw. For all commands and options, run `wiki --help` or `wiki <command> --help`. Python 3.11 or later is required.
+For syntax and examples, see the [command reference](commands.md). Python 3.11 or later is required.
 
 ### Per-agent skills
 
@@ -163,30 +132,6 @@ This needs no skill/plugin mechanism — the agent sees the commands in its
 context and runs them. Prefer this if you don't want to set up the per-agent
 skills above. (You can use both: the skill for on-demand loading, the
 `CLAUDE.md`/`AGENTS.md` block for always-on awareness.)
-
-## Audit: find structural issues
-
-`wiki audit --structural` scans the wiki for orphans (pages with no inbound links), broken
-wikilinks, unindexed pages, empty/trivial pages, and stale inbox records. It
-is read-only — it never mutates the wiki or inbox.
-
-```
-wiki audit --structural
-wiki audit --structural --json
-wiki audit --structural --stale-days 14
-```
-
-## Delete: remove a page or inbox record (exact match only)
-
-`wiki delete` removes an exact wiki page or moves an inbox record out of the active inbox. It is owner-only. Safety:
-- Requires an exact path or id — no glob/regex patterns.
-- All deletions are logged in `log.md`.
-- Inbox records are moved to `inbox/deleted/` (not permanently removed).
-
-```
-wiki delete page wiki/claim/indexed-retrieval-wins.md
-wiki delete inbox rec-1
-```
 
 ## Configuration
 

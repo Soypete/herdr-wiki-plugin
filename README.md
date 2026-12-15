@@ -6,6 +6,8 @@ A [herdr](https://herdr.dev) plugin for a shared, provenance-tagged wiki for cod
 
 Read the [documentation site](https://soypete.github.io/herdr-wiki-plugin/) for concepts, tutorials and guides, and the [reference](docs/reference.md) for commands and configuration.
 
+See the [command reference](docs/commands.md) for all CLI commands and options.
+
 ## Requirements and install
 
 You need herdr 0.7.5 or later and Python 3.11 or later. There are no runtime Python dependencies. One wiki directory is shared per machine, by default `~/code/wiki`; set `WIKI_PATH` to choose another root. See [developer machines](docs/developer-machines.md).

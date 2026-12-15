@@ -4,14 +4,16 @@ Every `wiki` command with examples, checked against the real CLI
 (`./bin/wiki <cmd> --help`). The installed `wiki --help` is the syntax
 authority: if a flag here is missing from `--help`, use what `--help` shows.
 
-One wiki per machine: the plugin is built for developer machines, each with its
-own local wiki. Multi-wiki support (several wikis, or one shared backend) is a
-documented good first issue, not current behavior.
+Multiple named local wikis are supported. Select one with `--wiki NAME` (before
+or after a command), configured in `[wikis.roots]` in `wiki.toml`. Selection
+order is `--wiki`, `WIKI_PATH`, the configured default, then the default wiki
+directory. Unknown names fail; a broken configuration exits 2 for commands
+requiring a wiki unless `WIKI_PATH` selects one. See the human command reference in `docs/commands.md` for all flags.
 
 ## Read
 
 ```bash
-wiki search "token rotation" --top-k 10        # hybrid search; inbox records included, marked inbox:
+wiki search "token rotation" --mode hybrid --explain --top-k 10        # hybrid search; inbox records included, marked inbox:
 wiki search "migration" --type decision        # filter by record type
 wiki search "skills" --since 7d                # only recent records (24h, 7d, or a date)
 wiki search "kei-cli" --repo your-org/your-repo   # only records mentioning a repo
@@ -92,11 +94,13 @@ still live.
 ```bash
 wiki plan start --title "auth-refresh: ship token rotation" \
                 --content "$(cat plan.md)" --ttl 7d    # allocates P-NNNN, binds $HERDR_SESSION
+wiki plan start --title "Release" --content "- [ ] Review" --no-bind  # no session binding
 wiki plan status                                       # active/interrupted/expired plans with open tasks (takeover surface)
 wiki plan show P-0042                                  # the plan and everything captured part_of it
 wiki plan extend P-0042 --by 3d                        # push back an expiring TTL (takes the plan id)
-wiki plan bind <id>                                    # bind this session to an existing plan
-wiki plan unbind                                       # drop the session binding
+wiki plan bind <id> [--session SESSION]               # bind this session to an existing plan
+wiki plan active <page>                               # lifecycle: set the plan's status back to active
+wiki plan unbind                                      # drop the session binding
 wiki plan complete|interrupt|archive <page>            # lifecycle; complete/archive clear the binding
 ```
 
@@ -152,7 +156,7 @@ wiki archive page|inbox <exact path or id>   # moves to wiki/.archive/ (inbox re
 wiki restore <archived path or id>           # undo an archive (owner command too)
 ```
 
-Both are exact-match, no globs. **Neither is for agents**: agents supersede or
+Delete and archive are exact-match, no globs. **These commands are not for agents**: agents supersede or
 withdraw; delete and archive belong to the owner.
 
 ## Organize
@@ -160,6 +164,7 @@ withdraw; delete and archive belong to the owner.
 ```bash
 wiki organize            # fold the inbox into the graph (single writer)
 wiki organize --daemon   # scheduled-runner mode: one locked pass, logged (launchd)
+wiki organize --daemon --interval 900  # repeat at this cadence in seconds
 ```
 
 Captures are searchable immediately (marked `inbox:`) before organizing. Leave

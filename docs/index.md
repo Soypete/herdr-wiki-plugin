@@ -63,12 +63,12 @@ wiki audit                                        # find stale coordination reco
   JSON A-box, and the Turtle export.
 - [Provenance and supersede](concepts/provenance-and-supersede.md): plans,
   `part_of`, expiry, `supersedes` versus `contradicts`, and audit.
-- [Built for developer machines](developer-machines.md): one wiki per
-  machine, and what that rules out.
+- [Built for developer machines](developer-machines.md): local storage and its tradeoffs.
 
 ## Tutorials and guides
 
-- [Reference](reference.md): commands, keybindings and configuration.
+- [Command reference](commands.md): CLI commands, flags and workflows.
+- [Reference](reference.md): keybindings and configuration.
 
 - [Running an orchestrator with Kei and a bot PAT](tutorials/kei-pat-orchestrator.md)
 - [Setting up a worker identity](setting-up-a-worker-identity.md)
@@ -86,4 +86,3 @@ wiki audit                                        # find stale coordination reco
 ## Contributing
 
 See [CONTRIBUTING.md](https://github.com/Soypete/herdr-wiki-plugin/blob/main/CONTRIBUTING.md).
-Multi-wiki support is a [good first issue](developer-machines.md#multi-wiki-is-a-good-first-issue).
