@@ -47,11 +47,17 @@ no runtime Python dependencies. The
 
 ```sh
 wiki search "commit and pr shape"                 # read before you work
-wiki plan start --title "docs site" --content "..."   # one plan per herdr session
+wiki plan start --title "docs site" --content "..." --no-bind
 wiki capture --type handoff --title "docs: PR open" --content "..."
 wiki organize                                     # fold the inbox into pages
 wiki audit                                        # find stale coordination records
 ```
+
+Inside herdr, `wiki plan start` binds the plan to your session
+(`HERDR_SESSION`) automatically. In a plain terminal there is no session to
+bind, so pass `--no-bind`; without it the command exits 2 with
+`plan start: no herdr session to bind; run inside herdr, pass --session
+NAME, or pass --no-bind`.
 
 ## Concepts
 

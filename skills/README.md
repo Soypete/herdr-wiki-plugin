@@ -73,11 +73,12 @@ already allows it:
 { "permission": { "skill": { "wiki": "allow" } } }
 ```
 
-To use it in another project, copy the skill and the permission:
+To use it in another project, copy the skill and the permission. Copy the
+whole skill directory — `SKILL.md` refers to files under `references/`:
 
 ```
-mkdir -p .opencode/skills/wiki
-cp /path/to/herdr-wiki-plugin/.opencode/skills/wiki/SKILL.md .opencode/skills/wiki/
+mkdir -p .opencode/skills
+cp -R /path/to/herdr-wiki-plugin/.opencode/skills/wiki .opencode/skills/wiki
 ```
 
 and add `permission.skill.wiki = allow` to that project's `opencode.json`.
@@ -86,11 +87,12 @@ Then in an opencode session the agent can run `wiki search <query>`,
 
 ### Claude Code
 
-Copy the skill to your user or project skills dir:
+Copy the whole skill directory (`SKILL.md` plus its `references/`) to your
+user or project skills dir:
 
 ```
-mkdir -p ~/.claude/skills/wiki
-cp skills/claude/wiki/SKILL.md ~/.claude/skills/wiki/SKILL.md
+mkdir -p ~/.claude/skills
+cp -R skills/claude/wiki ~/.claude/skills/wiki
 ```
 
 Claude picks it up automatically; it runs `wiki <args>` from its shell.
@@ -172,10 +174,13 @@ Dispatch capacity is **declared, not probed** (issue #23):
 `$HERDR_PLUGIN_CONFIG_DIR/worker-capacity.toml` caps simultaneous workers
 (`[parallel_capacity]`, per-repo overrides), lists installed harnesses
 (codex/claude/opencode/pi) with their headless commands, and assigns models
-per harness (per-task > default > fallback). Opencode note: the interactive
-TUI cannot take a model from the CLI (Ctrl+P switch), so headless
-`opencode run --model <m>` is the dispatch that actually sets the model;
-otherwise the model is advisory and must be stated in the worker brief.
+per harness (per-task > default > fallback). Whether the assigned model is
+enforced depends on the launch command: a command with a `{model}`
+placeholder sets the model at launch — headless (`opencode run --model
+"{model}"`, `codex exec --model "{model}"`) or interactive
+(`opencode mini --model "{model}"`). A command without `{model}` — for
+example an interactive TUI whose model switch is a UI action — leaves the
+model advisory: state it in the worker brief.
 Schema, precedence, and setup: see docs/worker-capacity.md.
 
 Search is **hybrid** by default: a local FTS5 (BM25) index is kept
@@ -245,7 +250,7 @@ Claude picks it up automatically. The orchestrator runs `herdr`, `wiki`, and
 ### Codex
 
 The skill ships inside the same `herdr-wiki` plugin that provides the wiki
-skill. If you have already installed the plugin (see [Codex](#codex-1) under
+skill. If you have already installed the plugin (see [Codex](#codex) under
 wiki), the herdr-orchestrator skill is available automatically — no additional
 installation needed. The plugin's `skills/` directory contains `wiki/`,
 `herdr-orchestrator/` and `herdr-reviewer/`.
