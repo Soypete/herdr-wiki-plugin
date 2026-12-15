@@ -106,11 +106,15 @@ def _entity_type(name: str, value) -> EntityType:
 class PredicateAxioms:
     """Optional T-box axioms for one link predicate.
 
-    Domain and range are ADVISORY: real captures use predicates across types
-    (a 9k-record audit found `acknowledges` on handoffs and `blocks` on
-    claims), so a mismatch is reported by `wiki audit`, never rejected at the
-    write boundary. Range is checked after organize because a link target's
-    type is often unknown when the capture is written.
+    Domain is ADVISORY: real captures use predicates across types (a
+    9k-record audit found `acknowledges` on handoffs and `blocks` on
+    claims), so a mismatch is reported by `wiki audit`, never rejected at
+    the write boundary. Range is enforced at the write boundary since
+    2026-12-15 (haikei_wiki/link_targets.py): a link target that resolves to
+    a record or page must be of a type inside the range, and `part_of` must
+    resolve at all — a plan id, a plan page, or the capture id of a plan.
+    The audit keeps reporting range mismatches on records written before
+    that, plus unresolvable targets of other ranged predicates.
     """
 
     domain: frozenset = field(default_factory=frozenset)

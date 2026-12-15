@@ -333,6 +333,7 @@ def test_search_type_and_status_filters(tmp_path, monkeypatch, capsys):
 def test_search_plan_filter(tmp_path, monkeypatch, capsys):
     wiki = _isolate(tmp_path, monkeypatch)
     assert cli.main(["plan", "start", "--title", "ship v2", "--content", "quartz plan body", "--no-bind"]) == 0
+    assert cli.main(["plan", "start", "--title", "other", "--content", "other body", "--no-bind"]) == 0  # P-0002
     _capture(wiki, "in plan", "claim", "zebra in plan", links=["part_of:P-0001"])
     _capture(wiki, "outside plan", "claim", "zebra outside", links=["part_of:P-0002"])
     _organize(wiki)
@@ -346,7 +347,12 @@ def test_search_plan_filter(tmp_path, monkeypatch, capsys):
     capsys.readouterr()
     assert cli.main(["search", "quartz", "--plan", "P-0001", "--json"]) == 0
     rows = json.loads(capsys.readouterr().out)["results"]
-    assert [Path(r["path"]).name for r in rows] == [Path(_plan_page(wiki)).name]
+    p1_page = next(
+        p.relative_to(wiki).as_posix()
+        for p in sorted((wiki / "wiki" / "plan").glob("*.md"))
+        if "plan_id: P-0001" in p.read_text()
+    )
+    assert [Path(r["path"]).name for r in rows] == [Path(p1_page).name]
 
 
 # --- graph CLI ----------------------------------------------------------------

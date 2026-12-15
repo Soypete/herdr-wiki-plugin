@@ -4,6 +4,33 @@
 
 ### Fixed
 
+- **`part_of` (and every other ranged link predicate) is now range-checked
+  at capture time.** `wiki capture` accepted `part_of` targets that were
+  not plans — claim capture ids and handoff page paths were seen on the
+  live wiki — because link ranges were only checked by the advisory
+  `wiki audit --vocabulary`, whose resolver sees just `inbox:` refs and
+  exact titles. A new write-boundary check (`haikei_wiki/link_targets.py`)
+  resolves each ranged predicate's target cheaply (plan registry, pending
+  or processed inbox records, filed pages, slug aliases) and rejects the
+  capture with the usual `REJECTED:` line when a resolved target is out of
+  range. `part_of` must resolve at all: its target namespace is closed (a
+  plan id `P-NNNN`, a plan page path, or the capture id of a plan —
+  pending or organized). Out-of-wiki targets of other ranged predicates
+  (e.g. `acknowledges` on an issue key) stay allowed and keep being
+  reported by the advisory audit.
+
+- **`wiki plan show` lists organized members by their filed page path**
+  (`wiki/handoff/<capture-id>.md`) instead of `inbox:processed:<id>`;
+  pending members keep their `inbox:<id>` ref, and records organized
+  before pages were filed by capture id still show the
+  `inbox:processed:<id>` ref.
+
+- **`wiki plan unbind` without a session is a usage error.** It used to
+  print `session '' unbound` and exit 0. Without `HERDR_SESSION` it now
+  prints `plan unbind: no herdr session: run inside herdr or pass
+  --session` (exit 2, nothing on stdout); with a session (or `--session`)
+  behaviour is unchanged.
+
 - **`wiki search` no longer crashes when the embedding server is down.**
   With `WIKI_EMBED_MODEL` set and the server at `WIKI_EMBED_URL` unreachable
   (or returning malformed replies), search exited 1 with a raw

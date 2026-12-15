@@ -134,9 +134,12 @@ part_of = "This capture belongs to the target plan (set automatically from the h
 knowledge = ["source", "claim", "entity", "contradiction", "decision"]
 coordination = ["plan", "handoff", "ack", "blocker", "release", "contract_change", "backlog"]
 
-# Predicate axioms. Domain and range are ADVISORY: `wiki audit` reports a
-# mismatch, the write boundary never rejects one (agents legitimately use
-# e.g. `acknowledges` on handoffs). `inverse` names the edge read backwards,
+# Predicate axioms. Domain is ADVISORY: `wiki audit` reports a mismatch, the
+# write boundary never rejects one (agents legitimately use e.g.
+# `acknowledges` on handoffs). Range IS enforced at the write boundary: a
+# link target that resolves must be of a type inside the range, and `part_of`
+# must resolve at all (a plan id, a plan page, or the capture id of a plan).
+# `inverse` names the edge read backwards,
 # used by graph traversal and backlinks; `symmetric` edges read the same
 # both ways. A predicate with no table here has no axioms.
 [predicate_axioms.derived_from]

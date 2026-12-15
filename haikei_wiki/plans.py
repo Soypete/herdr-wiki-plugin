@@ -160,10 +160,14 @@ def records_for_plan(wiki_path: Path, plan_id: str) -> list[dict]:
 
     Matching is by the record's `part_of` link target (the plan id), so a
     plan's own capture is never listed as its own record. Each entry:
-    {ref, title, entity_type}; ref follows the inbox listing convention.
+    {ref, title, entity_type}. A processed record whose page was filed is
+    listed by that page path (wiki/<type>/<capture-id>.md) — the ref the
+    rest of the wiki uses — falling back to the inbox:processed ref for
+    records organized before pages were filed by capture id.
     """
     out: list[dict] = []
-    inbox_dir = Path(wiki_path) / "inbox"
+    root = Path(wiki_path)
+    inbox_dir = root / "inbox"
     for sub, ref_prefix in (
         (inbox_dir, "inbox"),
         (inbox_dir / "processed", "inbox:processed"),
@@ -182,9 +186,15 @@ def records_for_plan(wiki_path: Path, plan_id: str) -> list[dict]:
                 for l in record.get("links", []) or []
             ):
                 continue
+            ref = f"{ref_prefix}:{path.stem}"
+            if ref_prefix == "inbox:processed":
+                etype = str(record.get("entity_type", "")).strip()
+                page_rel = f"wiki/{etype}/{path.stem}.md" if etype else ""
+                if page_rel and (root / page_rel).is_file():
+                    ref = page_rel
             out.append(
                 {
-                    "ref": f"{ref_prefix}:{path.stem}",
+                    "ref": ref,
                     "title": str(record.get("title", "")),
                     "entity_type": str(record.get("entity_type", "")),
                 }

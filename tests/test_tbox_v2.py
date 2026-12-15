@@ -319,6 +319,10 @@ def _capture_with_part_of(tmp_path: Path, cfg: Path, monkeypatch) -> Path:
     monkeypatch.setenv("HERDR_PLUGIN_CONFIG_DIR", str(cfg))
     monkeypatch.setenv("HERDR_PLUGIN_STATE_DIR", str(tmp_path / "state"))
     wiki = tmp_path / "wiki"
+    # part_of must point at a plan: give the capture a real one (P-0001)
+    from haikei_wiki.plan_registry import PlanRegistry
+
+    PlanRegistry(wiki).start("the plan", session=None, bind=False)
     inbox = CaptureInbox(wiki)
     capture = Capture(
         title="A capture",

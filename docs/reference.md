@@ -272,8 +272,13 @@ Starter link predicates: `derived_from`, `contradicts`, `supports`, `about`,
 
 The file is a pure config artifact shaped like a minimal T-box. Optional
 `[classes]` and `[predicate_axioms.*]` tables add class groupings and
-domain, range and inverse axioms. Domain and range are advisory, and
-`wiki audit --vocabulary` reports mismatches. `wiki vocab export --ttl` renders
+domain, range and inverse axioms. Domain is advisory (`wiki audit
+--vocabulary` reports mismatches); range is enforced at the write boundary:
+a ranged predicate's target must resolve to a record or page of a type
+inside the range — a pending inbox record of the right type counts — and
+`part_of` must resolve at all (a plan id, a plan page, or the capture id of
+a plan). Out-of-wiki targets of other ranged predicates stay allowed and are
+reported by `wiki audit --vocabulary`. `wiki vocab export --ttl` renders
 the vocabulary as RDFS/OWL Turtle; the starter's rendering ships as
 `haikei_wiki/capture_tbox.ttl`. To add a type or predicate, edit `tbox.toml`
 — that is a human decision. `wiki vocab diff` shows drift from the starter,
