@@ -4,6 +4,15 @@
 
 ### Fixed
 
+- **`wiki backlog add` records provenance and the session plan like `wiki
+  capture` does.** A backlog item used to land with an empty provenance —
+  no agent, workspace, pane or session, and no `part_of` link — so the
+  plan that spawned the item was invisible in `wiki plan show` and in the
+  audit. `add` now resolves the herdr context and the plan exactly like
+  capture (session binding, `WIKI_PLAN`, `--plan P-NNNN`, `--no-plan` to
+  suppress, and a `--plan` naming no plan is a `REJECTED:` usage error,
+  exit 2, nothing written). Documented in `docs/commands.md`.
+
 - **`part_of` (and every other ranged link predicate) is now range-checked
   at capture time.** `wiki capture` accepted `part_of` targets that were
   not plans — claim capture ids and handoff page paths were seen on the

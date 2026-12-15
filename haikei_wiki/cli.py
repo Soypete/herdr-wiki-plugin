@@ -594,17 +594,19 @@ def _inbox(as_json: bool) -> int:
     return 0
 
 
-def _attach_plan(capture: Capture, vocab, plan_id: str | None) -> None:
+def _attach_plan(prov, links: list[dict], vocab, plan_id: str | None) -> None:
     """Record the plan in provenance and add a `part_of` link (deduped).
 
-    An installed vocabulary without `part_of` keeps the provenance but skips
-    the link, so captures are never rejected because of plan tracing.
+    Shared by `wiki capture` and `wiki backlog add` so both resolve and
+    record the plan exactly the same way. An installed vocabulary without
+    `part_of` keeps the provenance but skips the link, so captures are
+    never rejected because of plan tracing.
     """
     if not plan_id:
         return
-    capture.provenance.plan_id = plan_id
+    prov.plan_id = plan_id
     link = {"predicate": "part_of", "target": plan_id}
-    if link in capture.links:
+    if link in links:
         return
     if "part_of" not in vocab.link_predicates:
         print(
@@ -613,7 +615,7 @@ def _attach_plan(capture: Capture, vocab, plan_id: str | None) -> None:
             file=sys.stderr,
         )
         return
-    capture.links.append(link)
+    links.append(link)
 
 
 def _parse_links(specs) -> list[dict]:
@@ -626,13 +628,7 @@ def _parse_links(specs) -> list[dict]:
 
 def _capture(args) -> int:
     prov = resolve_worktree(parse_provenance())
-    capture = Capture(
-        title=args.title,
-        entity_type=args.type,
-        content=args.content,
-        links=_parse_links(args.link),
-        provenance=prov,
-    )
+    links = _parse_links(args.link)
     try:
         vocab = load_vocabulary()
         resolution = PlanRegistry(wiki_root()).resolve(
@@ -643,7 +639,14 @@ def _capture(args) -> int:
         return 2
     if resolution.warning:
         print(resolution.warning, file=sys.stderr)
-    _attach_plan(capture, vocab, resolution.plan_id)
+    _attach_plan(prov, links, vocab, resolution.plan_id)
+    capture = Capture(
+        title=args.title,
+        entity_type=args.type,
+        content=args.content,
+        links=links,
+        provenance=prov,
+    )
     try:
         path = CaptureInbox(wiki_root()).write(capture, vocab)
     except VocabularyViolation as e:
@@ -745,12 +748,31 @@ def _backlog(args) -> int:
 
     wiki = wiki_root()
     if args.backlog_cmd == "add":
+        # Same provenance + plan resolution path as `wiki capture`: the
+        # backlog record knows who added it, from which worktree and pane,
+        # and (like a capture) links part_of the active session plan.
+        prov = resolve_worktree(parse_provenance())
+        links: list[dict] = []
+        try:
+            vocab = load_vocabulary()
+            resolution = PlanRegistry(wiki_root()).resolve(
+                explicit=getattr(args, "plan", None),
+                no_plan=getattr(args, "no_plan", False),
+            )
+        except PlanError as e:
+            print(f"REJECTED: {e}", file=sys.stderr)
+            return 2
+        if resolution.warning:
+            print(resolution.warning, file=sys.stderr)
+        _attach_plan(prov, links, vocab, resolution.plan_id)
         try:
             path = backlog_add(
                 wiki,
                 title=args.title,
                 content=args.content,
                 for_ref=getattr(args, "for", "") or "",
+                provenance=prov,
+                links=links,
             )
         except (VocabularyViolation, CaptureError) as e:
             print(f"REJECTED: {e}", file=sys.stderr)
@@ -1462,6 +1484,10 @@ def main(argv=None) -> int:
     p_backlog.add_argument("backlog_cmd", choices=["add", "list", "set"])
     p_backlog.add_argument("--title", help="add: item title")
     p_backlog.add_argument("--content", help="add: item body")
+    p_backlog.add_argument(
+        "--plan", default=None, help="add: link this item part_of a plan id (overrides WIKI_PLAN and the session binding)"
+    )
+    p_backlog.add_argument("--no-plan", action="store_true", help="add: do not link this item to any plan")
     p_backlog.add_argument(
         "--for", dest="for", default="", metavar="REF",
         help="add: what the item is for (e.g. a plan id)",

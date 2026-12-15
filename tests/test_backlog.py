@@ -17,6 +17,7 @@ from haikei_wiki.backlog import add as backlog_add
 from haikei_wiki.capture import Capture, CaptureInbox
 from haikei_wiki.context import Provenance
 from haikei_wiki.lifecycle import page_status
+from haikei_wiki.plan_registry import PlanRegistry
 from haikei_wiki.vocabulary import STARTER_TBOX
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -435,17 +436,19 @@ def _backlog_records(wiki: Path) -> list[dict]:
 def test_backlog_add_accepts_links_and_provenance(tmp_path, monkeypatch):
     """add() passes provenance and links straight into the capture record."""
     wiki = _isolate(tmp_path, monkeypatch)
+    # A real plan: part_of targets must resolve (capture-time range check).
+    plan_id = PlanRegistry(wiki).start("item plan", session=None, bind=False)[0].plan_id
     path = backlog_add(
         wiki,
         title="item",
         content="c",
         provenance=Provenance(pane="w9:p1", session="v2"),
-        links=[{"predicate": "part_of", "target": "P-0001"}],
+        links=[{"predicate": "part_of", "target": plan_id}],
     )
     rec = json.loads(path.read_text())
     assert rec["provenance"]["pane"] == "w9:p1"
     assert rec["provenance"]["session"] == "v2"
-    assert rec["links"] == [{"predicate": "part_of", "target": "P-0001"}]
+    assert rec["links"] == [{"predicate": "part_of", "target": plan_id}]
 
 
 def test_cli_backlog_add_records_provenance(tmp_path, monkeypatch, capsys):
@@ -475,7 +478,7 @@ def test_cli_backlog_add_links_part_of_session_plan(tmp_path, monkeypatch, capsy
 def test_cli_backlog_add_explicit_plan_and_no_plan(tmp_path, monkeypatch, capsys):
     """--plan links explicitly (no session needed); --no-plan suppresses."""
     wiki = _backlog_env(tmp_path, monkeypatch, session=None)
-    assert cli.main(["plan", "start", "--title", "the plan", "--content", "c"]) == 0
+    assert cli.main(["plan", "start", "--title", "the plan", "--content", "c", "--no-bind"]) == 0
     capsys.readouterr()
     assert (
         cli.main(["backlog", "add", "--title", "a", "--content", "c", "--plan", "P-0001"])
@@ -489,7 +492,7 @@ def test_cli_backlog_add_explicit_plan_and_no_plan(tmp_path, monkeypatch, capsys
     assert a["provenance"]["plan_id"] == "P-0001"
     assert b["title"] == "b"
     assert b["links"] == []
-    assert b["provenance"]["plan_id"] is None
+    assert "plan_id" not in b["provenance"]  # as_dict() drops None values
 
 
 def test_cli_backlog_add_unknown_plan_is_rejected(tmp_path, monkeypatch, capsys):
