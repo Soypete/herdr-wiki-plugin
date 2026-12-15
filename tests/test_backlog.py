@@ -13,6 +13,7 @@ import pytest
 import haikei_wiki.cli as cli
 from haikei_wiki import organizer
 from haikei_wiki.audit import CONF_JUDGMENT, run_audit
+from haikei_wiki.backlog import add as backlog_add
 from haikei_wiki.capture import Capture, CaptureInbox
 from haikei_wiki.context import Provenance
 from haikei_wiki.lifecycle import page_status
@@ -391,3 +392,112 @@ def test_no_misclassification_for_handoff_mentioning_blocked_by(tmp_path, monkey
     )
     report = run_audit(wiki, extra_repo_dirs=[])
     assert not [f for f in report.findings if f.check == "possible_misclassification"]
+
+
+# --- backlog add provenance (parity with capture) -------------------------------
+
+
+def _backlog_env(tmp_path, monkeypatch, session="v2", pane="w9:p1", workspace="w9"):
+    """CLI env for backlog add: a wiki, a config dir, herdr session context."""
+    wiki = tmp_path / "wiki"
+    wiki.mkdir()
+    (wiki / "log.md").write_text("# Wiki Log\n")
+    cfg = tmp_path / "cfg"
+    cfg.mkdir()
+    (cfg / "tbox.toml").write_text(STARTER.read_text())
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("WIKI_PATH", str(wiki))
+    monkeypatch.setenv("HERDR_PLUGIN_CONFIG_DIR", str(cfg))
+    monkeypatch.delenv("WIKI_PLAN", raising=False)
+    monkeypatch.delenv("HERDR_PLUGIN_CONTEXT_JSON", raising=False)
+    monkeypatch.delenv("HERDR_BIN_PATH", raising=False)  # no agent resolution
+    monkeypatch.delenv("HERDR_TAB_ID", raising=False)
+    for name, value in (
+        ("HERDR_SESSION", session),
+        ("HERDR_PANE_ID", pane),
+        ("HERDR_WORKSPACE_ID", workspace),
+    ):
+        if value:
+            monkeypatch.setenv(name, value)
+        else:
+            monkeypatch.delenv(name, raising=False)
+    return wiki
+
+
+def _backlog_records(wiki: Path) -> list[dict]:
+    return [
+        json.loads(p.read_text())
+        for p in sorted((wiki / "inbox").glob("*.json"))
+        if json.loads(p.read_text()).get("entity_type") == "backlog"
+    ]
+
+
+def test_backlog_add_accepts_links_and_provenance(tmp_path, monkeypatch):
+    """add() passes provenance and links straight into the capture record."""
+    wiki = _isolate(tmp_path, monkeypatch)
+    path = backlog_add(
+        wiki,
+        title="item",
+        content="c",
+        provenance=Provenance(pane="w9:p1", session="v2"),
+        links=[{"predicate": "part_of", "target": "P-0001"}],
+    )
+    rec = json.loads(path.read_text())
+    assert rec["provenance"]["pane"] == "w9:p1"
+    assert rec["provenance"]["session"] == "v2"
+    assert rec["links"] == [{"predicate": "part_of", "target": "P-0001"}]
+
+
+def test_cli_backlog_add_records_provenance(tmp_path, monkeypatch, capsys):
+    """backlog add used to write an empty Provenance(); it must match capture."""
+    wiki = _backlog_env(tmp_path, monkeypatch)
+    assert cli.main(["backlog", "add", "--title", "b1", "--content", "c"]) == 0
+    capsys.readouterr()
+    (rec,) = _backlog_records(wiki)
+    prov = rec["provenance"]
+    assert prov["pane"] == "w9:p1"
+    assert prov["session"] == "v2"
+    assert prov["workspace"] == "w9"
+
+
+def test_cli_backlog_add_links_part_of_session_plan(tmp_path, monkeypatch, capsys):
+    """A session bound to a plan: backlog add links part_of like capture does."""
+    wiki = _backlog_env(tmp_path, monkeypatch)
+    assert cli.main(["plan", "start", "--title", "the plan", "--content", "c"]) == 0
+    capsys.readouterr()
+    assert cli.main(["backlog", "add", "--title", "b1", "--content", "c"]) == 0
+    capsys.readouterr()
+    (rec,) = _backlog_records(wiki)
+    assert {"predicate": "part_of", "target": "P-0001"} in rec["links"]
+    assert rec["provenance"]["plan_id"] == "P-0001"
+
+
+def test_cli_backlog_add_explicit_plan_and_no_plan(tmp_path, monkeypatch, capsys):
+    """--plan links explicitly (no session needed); --no-plan suppresses."""
+    wiki = _backlog_env(tmp_path, monkeypatch, session=None)
+    assert cli.main(["plan", "start", "--title", "the plan", "--content", "c"]) == 0
+    capsys.readouterr()
+    assert (
+        cli.main(["backlog", "add", "--title", "a", "--content", "c", "--plan", "P-0001"])
+        == 0
+    )
+    assert cli.main(["backlog", "add", "--title", "b", "--content", "c", "--no-plan"]) == 0
+    capsys.readouterr()
+    a, b = _backlog_records(wiki)
+    assert a["title"] == "a"
+    assert {"predicate": "part_of", "target": "P-0001"} in a["links"]
+    assert a["provenance"]["plan_id"] == "P-0001"
+    assert b["title"] == "b"
+    assert b["links"] == []
+    assert b["provenance"]["plan_id"] is None
+
+
+def test_cli_backlog_add_unknown_plan_is_rejected(tmp_path, monkeypatch, capsys):
+    """--plan P-0404 names no plan: REJECTED, exit 2, nothing written."""
+    wiki = _backlog_env(tmp_path, monkeypatch, session=None)
+    rc = cli.main(["backlog", "add", "--title", "x", "--content", "c", "--plan", "P-0404"])
+    assert rc == 2
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err.startswith("REJECTED:")
+    assert list((wiki / "inbox").glob("*.json")) == []
