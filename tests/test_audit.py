@@ -628,3 +628,116 @@ def test_branch_set_is_cached_per_run(tmp_path, monkeypatch):
     monkeypatch.setattr(audit, "_branch_set", counting)
     run_audit(wiki, stale_days=7, repos={"kei": repo_root}, extra_repo_dirs=[])
     assert len(calls) == 1, calls
+
+
+# --- filename index for citation resolution (replaces per-call rglob) ---
+
+
+def test_dead_citation_filename_index_walks_once_per_repo_per_run(tmp_path, monkeypatch):
+    """The filename index is built lazily once per repo per run: two repos
+    are walked exactly twice no matter how many pages cite files in them
+    (the old path re-walked each repo for every unresolved citation)."""
+    import haikei_wiki.audit as audit
+
+    repo_a = _git_repo(tmp_path, "repo-a", files={"src/a.py": "x = 1\n"})
+    repo_b = _git_repo(tmp_path, "repo-b", files={"src/b.py": "x = 2\n"})
+    wiki = tmp_path / "wik"
+    wd = wiki / "wiki"
+    for i in range(3):
+        _make_page(
+            wd / "decision" / f"cites-{i}.md",
+            f"cites {i}",
+            f"See src/missing_{i}.py:1 in kei repo and bare util.py:2 in pedro-tag repo.",
+            category="decision",
+        )
+    walks = []
+    real_walk = os.walk
+
+    def counting_walk(top, *args, **kwargs):
+        walks.append(top)
+        return real_walk(top, *args, **kwargs)
+
+    monkeypatch.setattr(audit.os, "walk", counting_walk)
+    run_audit(
+        wiki,
+        stale_days=7,
+        extra_repo_dirs=[],
+        repos={"kei": repo_a, "pedro-tag": repo_b},
+    )
+    # one os.walk per repo, not one per page or per citation
+    assert sorted(str(p) for p in walks) == sorted([str(repo_a), str(repo_b)]), walks
+
+
+def test_dead_citation_index_matches_rglob_on_noise_fixture(tmp_path):
+    """Resolved results with the filename index are identical to the old
+    per-call rglob path on a fixture with noise dirs (node_modules,
+    __pycache__, build) holding decoy files."""
+    import haikei_wiki.audit as audit
+
+    root = tmp_path / "repos"
+    repo_x = _git_repo(
+        root,
+        "repo-x",
+        files={
+            "config.py": "x = 1\n",
+            "note.md": "a file\n",
+            "src/util.py": "x = 2\n",
+            "lib/util.py": "x = 3\n",
+            "cmd/api/migrations/002_init.sql": "CREATE TABLE t();\n",
+            "migrations/002_init.sql": "CREATE TABLE t();\n",
+            "cmd/api/003_unique.sql": "CREATE TABLE u();\n",
+            "node_modules/util.py": "decoy\n",
+            "node_modules/config.py": "decoy\n",
+            "node_modules/deep/config.py": "decoy\n",
+            "__pycache__/util.py": "decoy\n",
+            "build/only_in_build.py": "decoy\n",
+        },
+    )
+    # a directory whose name collides with a file elsewhere in the repo:
+    # rglob matches directories too, so the index must index them as well
+    (repo_x / "sub").mkdir()
+    (repo_x / "sub" / "note.md").mkdir()
+    repo_y = _git_repo(
+        root, "repo-y", files={"config.py": "y = 1\n", "src/util.py": "y = 2\n"}
+    )
+    repos = {"kei": repo_x, "pedro-tag": repo_y}
+
+    cases = [
+        # (page text, cite_path)
+        ("only kei here", "config.py"),  # noise decoys filtered -> 1 real hit
+        ("kei and pedro-tag both", "config.py"),  # 2 real hits -> ambiguous
+        ("pedro-tag only", "config.py"),  # narrowed by repo token
+        ("no repo named", "util.py"),  # ambiguous -> None
+        ("kei here", "util.py"),  # token matches both hits -> still ambiguous
+        ("kei here", "only_in_build.py"),  # only inside a noise dir -> missing
+        ("kei here", "note.md"),  # file + directory with the same name
+        ("kei here", "migrations/002_init.sql"),  # 2 suffix hits -> ambiguous
+        ("kei here", "api/003_unique.sql"),  # unique suffix hit
+        ("kei here", "src/util.py"),  # exact hit at the repo root
+        ("kei here", "nope/missing.sql"),  # no hits -> trust the single repo
+        ("kei here", ".git/config"),  # .git is noise for both paths
+    ]
+    for text, cite in cases:
+        old = audit._resolve_file(repos, cite, text)
+        new = audit._resolve_file(repos, cite, text, file_index={})
+        assert old == new, (text, cite, old, new)
+
+    # the index is also consulted once per repo, not rebuilt per citation
+    walks = []
+    real_walk = os.walk
+
+    def counting_walk(top, *args, **kwargs):
+        walks.append(top)
+        return real_walk(top, *args, **kwargs)
+
+    index = {}
+    import haikei_wiki.audit as audit_mod
+
+    orig_walk = audit_mod.os.walk
+    audit_mod.os.walk = counting_walk
+    try:
+        for text, cite in cases:
+            audit_mod._resolve_file(repos, cite, text, file_index=index)
+    finally:
+        audit_mod.os.walk = orig_walk
+    assert sorted(str(p) for p in walks) == sorted([str(repo_x), str(repo_y)]), walks

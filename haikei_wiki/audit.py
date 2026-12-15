@@ -628,7 +628,44 @@ def _repo_name_tokens(text: str):
     return tokens
 
 
-def _resolve_file(repos: dict, cite_path: str, page_text: str):
+_GLOB_CHARS = re.compile(r"[*?\[]")
+
+
+def _filename_index(root: Path) -> dict:
+    """basename -> [paths under root] for every file and directory, with
+    _NOISE_DIRS pruned during the walk.
+
+    Replaces per-call root.rglob(name), which re-walked every repo - through
+    node_modules and friends - for each unresolved citation.
+    """
+    index = {}
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = [d for d in dirnames if d not in _NOISE_DIRS]
+        here = Path(dirpath)
+        for d in dirnames:
+            index.setdefault(d, []).append(here / d)
+        for f in filenames:
+            index.setdefault(f, []).append(here / f)
+    return index
+
+
+def _name_matches(root: Path, name: str, file_index):
+    """Every path under root whose final component is `name` - the same set
+    root.rglob(name) yields, minus _NOISE_DIRS, from the per-run index.
+
+    Falls back to rglob itself when no index is available (direct callers,
+    tests comparing against the old path) or when the name carries glob
+    syntax, whose pattern semantics the index cannot reproduce.
+    """
+    if file_index is None or _GLOB_CHARS.search(name):
+        return list(root.rglob(name))
+    index = file_index.get(root)
+    if index is None:
+        index = file_index[root] = _filename_index(root)
+    return index.get(name, [])
+
+
+def _resolve_file(repos: dict, cite_path: str, page_text: str, file_index=None):
     """Resolve a cited path to (repo_name, file_path) or None.
 
     Returns a path even when the file is missing, so the caller can flag a
@@ -650,7 +687,7 @@ def _resolve_file(repos: dict, cite_path: str, page_text: str):
     if "/" not in cite_path:
         hits = []
         for name, root in repos.items():
-            for p in root.rglob(cite_path):
+            for p in _name_matches(root, cite_path, file_index):
                 if any(part in _NOISE_DIRS for part in p.parts):
                     continue
                 hits.append((name, p))
@@ -675,8 +712,9 @@ def _resolve_file(repos: dict, cite_path: str, page_text: str):
     # "cmd/abac-engine/migrations/002_...sql"). Try a suffix match.
     suffix = "/" + cite_path
     hits = []
+    base = Path(cite_path).name
     for name, root in repos.items():
-        for p in root.rglob(Path(cite_path).name):
+        for p in _name_matches(root, base, file_index):
             if any(part in _NOISE_DIRS for part in p.parts):
                 continue
             if p.as_posix().endswith(suffix):
@@ -699,7 +737,7 @@ def _resolve_file(repos: dict, cite_path: str, page_text: str):
     return None
 
 
-def _check_dead_citation(page: Path, text: str, repos: dict):
+def _check_dead_citation(page: Path, text: str, repos: dict, file_index=None):
     findings = []
     body = text
     for m in _CITE_RE.finditer(body):
@@ -708,7 +746,7 @@ def _check_dead_citation(page: Path, text: str, repos: dict):
             continue
         cite_path = m.group(1)
         lo, hi = _span(m.group(2))
-        resolved = _resolve_file(repos, cite_path, text)
+        resolved = _resolve_file(repos, cite_path, text, file_index)
         if resolved is None:
             # Check whether resolution failed because the page names a
             # repo alias that is not available locally.
@@ -1722,8 +1760,9 @@ def run_audit(
 
     findings = []
     branch_cache = {}  # repo path -> branch names, one git pair per repo
+    file_index = {}  # repo path -> basename index, one os.walk per repo
     for page, text in zip(pages, texts):
-        findings += _check_dead_citation(page, text, repos)
+        findings += _check_dead_citation(page, text, repos, file_index)
         findings += _check_dead_branch(page, text, repos, branch_cache)
         findings += _check_merged_pr(page, text, gh)
     findings += _check_unresolved_claims(pages, stale_days, now)
