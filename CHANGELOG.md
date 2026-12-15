@@ -4,6 +4,22 @@
 
 ### Fixed
 
+- **`wiki search` no longer crashes when the embedding server is down.**
+  With `WIKI_EMBED_MODEL` set and the server at `WIKI_EMBED_URL` unreachable
+  (or returning malformed replies), search exited 1 with a raw
+  `urllib.error.URLError` traceback — the opposite of what `--help` promised
+  ("degrades to lexical offline"). Hybrid mode (the default) now falls back
+  to the lexical index, prints one warning line to stderr
+  (`wiki search: embedding server unreachable at <url>; showing lexical
+  results`) and exits with the usual search code; `--json` stays valid JSON
+  on stdout with the warning on stderr only. Explicit `--mode semantic`
+  fails cleanly with one stderr line and exit 2 instead of a traceback.
+  Capture and organize keep working too: a provider failure during indexing
+  no longer aborts the index write, so records captured while the server is
+  down stay searchable lexically (previously the index row was silently
+  lost) and `organize` no longer dies with a traceback. Documented in
+  `docs/reference.md`, `docs/troubleshooting.md` and `docs/commands.md`.
+
 - **`wiki plan <verb>` without a plan argument is a usage error, not a
   crash.** `active`, `complete`, `interrupt` and `archive` raised an
   unhandled TypeError (exit 1 with a traceback), `extend` and `bind`

@@ -125,6 +125,18 @@ def _search(
     index = get_index(root)
     if index is not None and index.fts_ok and index.doc_count() > 0:
         raw, search_meta = index.search(query, mode=mode, top_k=pool)
+        if search_meta.get("semantic_failed"):
+            # --mode semantic with a failing provider: fail cleanly instead of
+            # silently returning lexical results (exit 2 = configuration error)
+            print(f"wiki search: {search_meta['semantic_failed']}", file=sys.stderr)
+            return 2
+        if search_meta.get("semantic_error") and search_meta.get("semantic_configured"):
+            # hybrid default: degrade to lexical with one warning line
+            print(
+                f"wiki search: {search_meta['semantic_error']}; "
+                "showing lexical results",
+                file=sys.stderr,
+            )
         hydrated = []
         for path_str, score, breakdown in raw:
             if path_str.startswith("inbox:"):
@@ -1300,7 +1312,8 @@ def main(argv=None) -> int:
         "--mode",
         choices=["hybrid", "lexical", "semantic"],
         default="hybrid",
-        help="retrieval mode (default hybrid; degrades to lexical offline)",
+        help="retrieval mode (default hybrid; degrades to lexical offline; "
+        "semantic fails if the configured embedding server is unreachable)",
     )
     p_search.add_argument(
         "--explain",

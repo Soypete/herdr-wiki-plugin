@@ -142,12 +142,32 @@ class OllamaCompatEmbedder:
             data=payload,
             headers={"Content-Type": "application/json"},
         )
-        with urllib.request.urlopen(req, timeout=self.timeout) as resp:
-            data = json.loads(resp.read().decode())
-        vec = data.get("embedding") or (data.get("data") or [{}])[0].get("embedding")
+        try:
+            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+                data = json.loads(resp.read().decode())
+        except (urllib.error.URLError, OSError) as e:
+            # URLError, socket timeouts, refused connections
+            raise EmbedderUnavailable(
+                f"embedding server unreachable at {self.base_url}: {e}"
+            ) from e
+        except ValueError as e:  # json.JSONDecodeError and friends
+            raise EmbedderUnavailable(
+                f"embedding server at {self.base_url} returned invalid JSON: {e}"
+            ) from e
+        except Exception as e:  # truncated bodies, protocol errors, ...
+            raise EmbedderUnavailable(
+                f"embedding server at {self.base_url} failed: {e}"
+            ) from e
+        try:
+            vec = data.get("embedding") or (data.get("data") or [{}])[0].get(
+                "embedding"
+            )
+        except (AttributeError, IndexError, TypeError):
+            vec = None
         if not vec:
             raise EmbedderUnavailable(
-                f"provider returned no embedding for {self.model}"
+                f"embedding server at {self.base_url} returned no embedding "
+                f"for {self.model}"
             )
         self._cache[key] = [float(x) for x in vec]
         return self._cache[key]
@@ -236,8 +256,9 @@ class SearchIndex:
                 "INSERT INTO embeddings(path, model, vector) VALUES(?,?,?)",
                 (path_str, self.embedder.model, _pack(vec)),
             )
-        except EmbedderUnavailable:
-            pass  # offline: lexical-only is fine
+        except Exception:
+            pass  # provider down or broken: keep the lexical row committed;
+            # the embedding is written the next time this record is indexed
         self.conn.commit()
 
     def remove(self, path_str: str) -> None:
@@ -336,6 +357,7 @@ class SearchIndex:
         lex_scores = {p: -s for p, s in lexical}  # bm25 lower is better
 
         use_sem = mode in ("hybrid", "semantic")
+        sem_configured = not isinstance(self.embedder, NullEmbedder)
         sem_rank: dict[str, int] = {}
         sem_scores: dict[str, float] = {}
         sem_error = None
@@ -347,14 +369,23 @@ class SearchIndex:
                 sem_scores = {p: s for p, s in sem}
             except EmbedderUnavailable as e:
                 sem_error = str(e)
+            except Exception as e:  # any provider failure must not crash search
+                sem_error = str(e) or type(e).__name__
 
-        if mode == "semantic" and sem_error and not sem_rank:
-            # graceful degrade: offline → lexical
-            mode = "lexical"
-            meta["semantic_degraded"] = sem_error
+        if mode == "semantic":
+            meta["mode"] = "semantic"
+            meta["semantic_configured"] = sem_configured
+            if sem_error and sem_configured:
+                # an explicit semantic request must not silently return
+                # lexical results when the configured provider fails
+                meta["semantic_failed"] = sem_error
+                return [], meta
+            if sem_error:
+                # nothing configured: documented graceful degrade to lexical
+                mode = "lexical"
+                meta["semantic_degraded"] = sem_error
 
         if mode == "semantic" and not sem_rank and not lex_rank:
-            meta["mode"] = mode
             return [], meta
 
         fused: dict[str, dict] = {}
@@ -385,6 +416,7 @@ class SearchIndex:
             order = sorted(fused.items(), key=lambda kv: kv[1]["rrf"], reverse=True)
             meta["mode"] = "hybrid"
             meta["semantic"] = bool(sem_rank) or sem_error is None
+            meta["semantic_configured"] = sem_configured
             if sem_error:
                 meta["semantic_available"] = False
                 meta["semantic_error"] = sem_error
